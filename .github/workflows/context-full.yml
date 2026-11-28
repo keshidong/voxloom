@@ -1,0 +1,102 @@
+name: Full contextual transcription regression
+
+on:
+  workflow_call:
+    inputs:
+      use_dmg:
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      capture_baseline:
+        type: boolean
+        description: Produce a report for review as a new hardware baseline
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  context-review:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: [self-hosted, macOS, ARM64, voxloom-omni]
+    timeout-minutes: 900
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      CONTEXT_DATA: ${{ vars.VOXLOOM_CONTEXT_DATA_DIR }}
+      CAPTURE_BASELINE: ${{ github.event_name == 'workflow_dispatch' && inputs.capture_baseline }}
+      USE_DMG: ${{ inputs.use_dmg || false }}
+    steps:
+      - name: Check out trusted source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check benchmark storage and baseline
+        run: |
+          test "$(uname -m)" = arm64
+          case "$CONTEXT_DATA" in
+            /*) ;;
+            *) echo 'Set VOXLOOM_CONTEXT_DATA_DIR to the runner’s absolute benchmark storage path.'; exit 1 ;;
+          esac
+          mkdir -p "$CONTEXT_DATA"
+          if [ "$CAPTURE_BASELINE" != true ]; then
+            test -s "$CONTEXT_DATA/baseline-review.json" || {
+              echo 'Approve a full report as baseline-review.json before enabling the release gate.'
+              exit 1
+            }
+          fi
+
+      - name: Retrieve the installer verified by the packaging job
+        if: inputs.use_dmg
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Voxloom-release-arm64.dmg
+          path: ${{ runner.temp }}/voxloom-context-installer
+
+      - name: Run ASR and Omni over the full corpus
+        run: |
+          if [ "$USE_DMG" = true ]; then
+            bash scripts/prepare-rx.sh
+            mount_point=$(mktemp -d "$RUNNER_TEMP/voxloom-context.XXXXXX")
+            hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$mount_point" \
+              "$RUNNER_TEMP/voxloom-context-installer/Voxloom-release-arm64.dmg"
+            trap 'hdiutil detach -quiet "$mount_point" && rmdir "$mount_point"' EXIT
+            app="$mount_point/Voxloom.app"
+          else
+            bash scripts/prepare-app.sh --runtime-only
+            app="$RUNNER_TEMP/context-app-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/Voxloom.app"
+            python3 -B scripts/package-app.py --external-models --output "$app"
+          fi
+          codesign --verify --strict "$app"
+          resources="$app/Contents/Resources"
+          python3 -m venv "$RUNNER_TEMP/context-venv"
+          python="$RUNNER_TEMP/context-venv/bin/python"
+          "$python" -m pip install --disable-pip-version-check -r scripts/transcription-eval/context-requirements.txt
+          "$python" -B scripts/transcription-eval/context_corpus.py full "$CONTEXT_DATA/corpus"
+          export VOXLOOM_EVAL_MODELS="$CONTEXT_DATA/models"
+          "$python" -B scripts/transcription-eval/context_models.py "$resources/model-downloads.json" \
+            "$VOXLOOM_EVAL_MODELS" --review
+          runner=$(bash scripts/transcription-eval/run.sh build)
+          report="$RUNNER_TEMP/context-full-review.json"
+          status=0
+          "$runner" context-review "$CONTEXT_DATA/corpus/full.json" "$resources" "$report" || status=$?
+          test -s "$report"
+          gate_args=()
+          if [ "$CAPTURE_BASELINE" != true ]; then
+            gate_args=(--baseline "$CONTEXT_DATA/baseline-review.json" --max-slowdown 0.15)
+          fi
+          "$python" -B scripts/transcription-eval/context_gate.py "$report" "${gate_args[@]}" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Upload full evaluation report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: context-full-review
+          path: ${{ runner.temp }}/context-full-review.json
+          retention-days: 90

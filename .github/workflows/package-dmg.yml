@@ -104,7 +104,7 @@ jobs:
           "$dmg_python" scripts/make-dmg.py --configuration "$CONFIGURATION" --voice-isolation \
             --output "$RUNNER_TEMP/Voxloom-${CONFIGURATION}-arm64.dmg" "${version_args[@]}"
 
-      - name: Check the app inside the installer
+      - name: Verify and measure the app inside the installer
         run: |
           dmg="$RUNNER_TEMP/Voxloom-${CONFIGURATION}-arm64.dmg"
           mount_point=$(mktemp -d "$RUNNER_TEMP/voxloom-installer.XXXXXX")
@@ -116,6 +116,24 @@ jobs:
           fi
           codesign --verify --strict "$app"
           python3 scripts/package-app.py --check-qwen-runtime "$app"
+          resources="$app/Contents/Resources"
+          work=.build/context-eval
+          export VOXLOOM_EVAL_MODELS="$RUNNER_TEMP/context-models"
+          python3 -B scripts/transcription-eval/context_corpus.py smoke "$work"
+          python3 -B scripts/transcription-eval/context_models.py "$resources/model-downloads.json" "$VOXLOOM_EVAL_MODELS"
+          runner=$(bash scripts/transcription-eval/run.sh build)
+          "$runner" context-asr "$work/smoke.json" "$resources" "$work/package-asr.json"
+          python3 -B scripts/transcription-eval/context_gate.py "$work/package-asr.json" \
+            --baseline scripts/transcription-eval/fixtures/ascend/baseline-asr.json --p95-seconds 1.2 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload packaged transcription report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: context-package-asr
+          path: .build/context-eval/package-asr.json
+          retention-days: 90
 
       - name: Upload DMG
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -126,9 +144,16 @@ jobs:
           overwrite: true
           retention-days: 90
 
+  context-full:
+    if: ${{ github.event_name == 'push' && needs.package.result == 'success' && vars.VOXLOOM_FULL_CONTEXT_REGRESSION == 'true' }}
+    needs: package
+    uses: ./.github/workflows/context-full.yml
+    with:
+      use_dmg: true
+
   publish:
-    if: github.event_name == 'push' && needs.version.outputs.tag != ''
-    needs: [version, package]
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.version.outputs.tag != '' && needs.package.result == 'success' && (vars.VOXLOOM_FULL_CONTEXT_REGRESSION != 'true' || needs.context-full.result == 'success') }}
+    needs: [version, package, context-full]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
