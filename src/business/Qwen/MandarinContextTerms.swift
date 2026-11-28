@@ -37,8 +37,11 @@ enum MandarinContextTerms {
         }
         let english = CrossLanguageContextTerms.candidates(in: transcript, context: context)
         guard !termsBySound.isEmpty || !english.isEmpty else { return (transcript, [:]) }
-        let ranges = Set(draftRanges(transcript) + Array(english.keys)).sorted { left, right in
-            left.lowerBound == right.lowerBound ? left.upperBound > right.upperBound : left.lowerBound < right.lowerBound
+        var distinctRanges = Set(draftRanges(transcript))
+        distinctRanges.formUnion(english.keys)
+        let ranges = distinctRanges.sorted { left, right in
+            if left.lowerBound == right.lowerBound { return left.upperBound > right.upperBound }
+            return left.lowerBound < right.lowerBound
         }
 
         var annotated = ""
@@ -51,11 +54,18 @@ enum MandarinContextTerms {
             var exact: [String] = []
             var similar: [String] = []
             if let sound = Sound(draft), let terms = termsBySound[sound.key] {
-                let candidates = terms.filter { $0.text != draft && sound.close(to: $0.sound) }
-                exact = candidates.filter { $0.sound.syllables == sound.syllables }.map(\.text)
-                similar = candidates.filter { $0.sound.syllables != sound.syllables }.map(\.text)
+                for term in terms where term.text != draft && sound.close(to: term.sound) {
+                    if term.sound.syllables == sound.syllables {
+                        exact.append(term.text)
+                    } else {
+                        similar.append(term.text)
+                    }
+                }
             }
-            let alternatives = Array((exact + (english[range] ?? []) + similar).prefix(3))
+            var candidates = exact
+            candidates.append(contentsOf: english[range] ?? [])
+            candidates.append(contentsOf: similar)
+            let alternatives = Array(candidates.prefix(3))
             guard !alternatives.isEmpty else { continue }
             annotated += transcript[start..<range.lowerBound]
             annotated += "〔" + (alternatives + [draft]).joined(separator: "／") + "〕"
