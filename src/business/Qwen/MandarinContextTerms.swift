@@ -35,20 +35,37 @@ enum MandarinContextTerms {
             guard distinct.insert(word).inserted, let sound = Sound(word) else { continue }
             termsBySound[sound.key, default: []].append(Term(text: word, sound: sound))
         }
-        guard !termsBySound.isEmpty else { return (transcript, [:]) }
+        let english = CrossLanguageContextTerms.candidates(in: transcript, context: context)
+        guard !termsBySound.isEmpty || !english.isEmpty else { return (transcript, [:]) }
+        var distinctRanges = Set(draftRanges(transcript))
+        distinctRanges.formUnion(english.keys)
+        let ranges = distinctRanges.sorted { left, right in
+            if left.lowerBound == right.lowerBound { return left.upperBound > right.upperBound }
+            return left.lowerBound < right.lowerBound
+        }
 
         var annotated = ""
         var start = transcript.startIndex
         var count = 0
         var matches: [String: [String]] = [:]
-        for range in draftRanges(transcript) where range.lowerBound >= start {
+        for range in ranges where range.lowerBound >= start {
             let draft = String(transcript[range])
             guard !draft.unicodeScalars.allSatisfy(chineseNumerals.contains) else { continue }
-            guard let sound = Sound(draft), let terms = termsBySound[sound.key] else { continue }
-            let candidates = terms.filter { $0.text != draft && sound.close(to: $0.sound) }
-            let exact = candidates.filter { $0.sound.syllables == sound.syllables }
-            let similar = candidates.filter { $0.sound.syllables != sound.syllables }
-            let alternatives = (exact + similar).prefix(3).map(\.text)
+            var exact: [String] = []
+            var similar: [String] = []
+            if let sound = Sound(draft), let terms = termsBySound[sound.key] {
+                for term in terms where term.text != draft && sound.close(to: term.sound) {
+                    if term.sound.syllables == sound.syllables {
+                        exact.append(term.text)
+                    } else {
+                        similar.append(term.text)
+                    }
+                }
+            }
+            var candidates = exact
+            candidates.append(contentsOf: english[range] ?? [])
+            candidates.append(contentsOf: similar)
+            let alternatives = Array(candidates.prefix(3))
             guard !alternatives.isEmpty else { continue }
             annotated += transcript[start..<range.lowerBound]
             annotated += "〔" + (alternatives + [draft]).joined(separator: "／") + "〕"
