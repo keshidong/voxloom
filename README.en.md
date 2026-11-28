@@ -14,7 +14,9 @@ Download `Voxloom-release-arm64.dmg` from GitHub Releases, open it, and drag Vox
 
 ### First-launch permissions
 
-**[Watch the 27-second setup and dictation demo](docs/media/voxloom-onboarding.mp4?raw=true)**
+https://github.com/user-attachments/assets/ba8e347f-90a5-4c69-8527-2a99a8ff8b53
+
+[Download the 27-second setup and dictation demo (MP4)](docs/media/voxloom-onboarding.mp4?raw=true)
 
 <img src="docs/images/voxloom-permission-guide.png" width="380" alt="The current Voxloom permission guide with Accessibility and Microphone cards">
 
@@ -41,7 +43,7 @@ You can also hold the waveform button on the floating bar. If Voxloom cannot ver
 
 ## Models and privacy
 
-- **Transcription** supports Qwen3-ASR and Whisper, with Chinese, English, automatic language detection, and vocabulary hints.
+- **Transcription** uses local Qwen3-ASR 1.7B (4-bit) by default, with Chinese, English, automatic language detection, and vocabulary hints.
 - **Audio review** is off by default. Builds that offer Qwen3-Omni can enable it in Settings with a roughly 19.9 GB download. It reviews the audio and draft using up to 300 cleaned words from the target window.
 
 In a historical M2 Pro sample, the app and loaded Qwen ASR used about 1.92 GiB of memory. Omni resource usage still needs a separate measurement.

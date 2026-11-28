@@ -14,7 +14,9 @@
 
 ### 首次授权
 
-**[观看 27 秒授权与听写演示](docs/media/voxloom-onboarding.mp4?raw=true)**
+https://github.com/user-attachments/assets/ba8e347f-90a5-4c69-8527-2a99a8ff8b53
+
+[下载授权与听写演示（27 秒，MP4）](docs/media/voxloom-onboarding.mp4?raw=true)
 
 <img src="docs/images/voxloom-permission-guide.png" width="380" alt="Voxloom 的新版授权引导，包含辅助功能和麦克风卡片">
 
@@ -41,7 +43,7 @@
 
 ## 模型与隐私
 
-- **转写**支持 Qwen3-ASR 和 Whisper。可选择中文、英文或自动识别，也可以填写词汇提示。
+- **转写**默认使用本地 Qwen3-ASR 1.7B（4-bit）。支持中文、英文、自动语言识别和词汇提示。
 - **音频复核**默认关闭。提供 Qwen3-Omni 的版本可在设置中启用，下载约 19.9 GB。复核结合录音、初稿和目标窗口中最多 300 个清理后的词汇。
 
 在 M2 Pro 上的历史采样中，App 与已加载的 Qwen ASR 合计约占用 1.92 GiB 内存。Omni 的资源占用待独立测量。
