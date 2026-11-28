@@ -89,21 +89,23 @@ jobs:
           bash scripts/prepare-app.sh --runtime-only
           python3 -B scripts/transcription-eval/context_models.py scripts/model-downloads.json "$RUNNER_TEMP/context-models"
 
+      - name: Build the regression app and test the driver
+        run: |
+          python3 -B scripts/package-app.py --external-models --output "$RUNNER_TEMP/Voxloom.app"
+          bash scripts/transcription-eval/run.sh build
+          python3 -B scripts/transcription-eval/test_runner.py
+
       - name: Measure contextual fixtures
+        timeout-minutes: 12
         run: |
           work=.build/context-eval
           python3 -B scripts/transcription-eval/context_corpus.py smoke "$work"
-          resources="$work/resources"
-          mkdir -p "$resources"
-          ln -s "$PWD/.runtime/qwen-asr-runtime" "$resources/qwen-asr-runtime"
-          ln -s "$PWD/.runtime/whisper-build/bin/vad-speech-segments" "$resources/vad-speech-segments"
-          ln -s "$PWD/.runtime/whisper-build/bin/voxloom-vad" "$resources/voxloom-vad"
-          runner=$(bash scripts/transcription-eval/run.sh build)
-          python3 -B scripts/transcription-eval/test_runner.py
+          resources="$RUNNER_TEMP/Voxloom.app/Contents/Resources"
+          runner=.build/reports/bilingual-eval/transcription-eval
           VOXLOOM_EVAL_MODELS="$RUNNER_TEMP/context-models" \
             "$runner" context-asr "$work/smoke.json" "$resources" "$work/pr-asr.json"
           python3 -B scripts/transcription-eval/context_gate.py "$work/pr-asr.json" \
-            --baseline scripts/transcription-eval/fixtures/ascend/baseline-asr.json --p95-seconds 1.2 \
+            --baseline scripts/transcription-eval/fixtures/ascend/baseline-asr.json \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload empirical report

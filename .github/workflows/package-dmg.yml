@@ -3,6 +3,12 @@ name: Package Voxloom DMG
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/package-dmg.yml'
+      - '.github/workflows/context-full.yml'
+      - 'scripts/transcription-eval/**'
   workflow_dispatch:
     inputs:
       configuration:
@@ -61,7 +67,7 @@ jobs:
 
   package:
     needs: version
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.version.outputs.tag != '') }}
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.version.outputs.tag != '') }}
     runs-on: macos-15
     timeout-minutes: 60
     env:
@@ -124,7 +130,7 @@ jobs:
           runner=$(bash scripts/transcription-eval/run.sh build)
           "$runner" context-asr "$work/smoke.json" "$resources" "$work/package-asr.json"
           python3 -B scripts/transcription-eval/context_gate.py "$work/package-asr.json" \
-            --baseline scripts/transcription-eval/fixtures/ascend/baseline-asr.json --p95-seconds 1.2 \
+            --baseline scripts/transcription-eval/fixtures/ascend/baseline-asr.json \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload packaged transcription report
