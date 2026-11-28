@@ -14,6 +14,8 @@
 
 ### 首次授权
 
+https://github.com/user-attachments/assets/ba8e347f-90a5-4c69-8527-2a99a8ff8b53
+
 [下载授权与听写演示（27 秒，MP4）](docs/media/voxloom-onboarding.mp4?raw=true)
 
 <img src="docs/images/voxloom-permission-guide.png" width="380" alt="Voxloom 的新版授权引导，包含辅助功能和麦克风卡片">

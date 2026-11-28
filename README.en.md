@@ -14,6 +14,8 @@ Download `Voxloom-release-arm64.dmg` from GitHub Releases, open it, and drag Vox
 
 ### First-launch permissions
 
+https://github.com/user-attachments/assets/ba8e347f-90a5-4c69-8527-2a99a8ff8b53
+
 [Download the 27-second setup and dictation demo (MP4)](docs/media/voxloom-onboarding.mp4?raw=true)
 
 <img src="docs/images/voxloom-permission-guide.png" width="380" alt="The current Voxloom permission guide with Accessibility and Microphone cards">
