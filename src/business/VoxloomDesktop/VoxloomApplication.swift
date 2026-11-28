@@ -49,6 +49,8 @@ import SpeechFoundation
     private var microphoneAuthorization: MicrophoneCapture.Authorization
     private var microphoneRequest: Task<Void, Never>?
     private var activationObservation: (any NSObjectProtocol)?
+    private var accessibilityGuide: AccessibilityGuide?
+    private var accessibilityRefresh: (any Disposable)?
     private var menuItem: NSStatusItem?
     private var voicePreparation: Task<Void, Never>?
 
@@ -179,6 +181,7 @@ import SpeechFoundation
 
     func stop() async {
         overlay.holdToTalk.cancelPress()
+        hideAccessibilityGuide()
         enrollment.cancel()
         settingsWindow.stopTriggerCapture()
         microphoneRequest?.cancel()
@@ -351,6 +354,11 @@ import SpeechFoundation
     }
 
     private func renderOverlay() {
+        if let guide = accessibilityGuide, guide.window?.isVisible == true {
+            guide.update(accessibilityGranted: availability.canInsert, microphone: microphoneAuthorization,
+                         requestingMicrophone: microphoneRequest != nil)
+            if availability.canInsert, microphoneAuthorization == .authorized { hideAccessibilityGuide() }
+        }
         let setup: VoiceBarSetup?
         if needsAccessibilityGuide, flow.canStart {
             setup = .accessibility
@@ -402,19 +410,48 @@ import SpeechFoundation
     }
 
     @objc private func enableAccessibility() {
-        permissions.requestAccess()
         refreshKeyboardMonitoring()
+        guard !availability.canInsert else { return }
+        guard !permissions.isTrusted(), let application = permissions.applicationBundleURL, application.isFileURL,
+              application.pathExtension.lowercased() == "app",
+              FileManager.default.fileExists(atPath: application.path) else {
+            permissions.requestAccess()
+            refreshKeyboardMonitoring()
+            return
+        }
+        if accessibilityGuide == nil {
+            let guide = AccessibilityGuide(application: application)
+            guide.onOpenSettings = permissions.openAccessibilitySettings
+            guide.onRequestMicrophone = { [weak self] in self?.enableMicrophone() }
+            guide.onRevealApplication = { [permissions] in permissions.revealAccessibilityApplication(application) }
+            guide.onClose = { [weak self] in self?.deferAccessibility() }
+            accessibilityGuide = guide
+        }
+        accessibilityGuide?.present()
+        renderOverlay()
+        if accessibilityRefresh == nil {
+            accessibilityRefresh = keyScheduler.schedulePeriodic((), startAfter: .milliseconds(500),
+                                                                  period: .milliseconds(500)) { [weak self] _ in
+                self?.refreshKeyboardMonitoring()
+            }
+        }
     }
 
     @objc private func deferAccessibility() {
         deferredAccessibility = true
+        hideAccessibilityGuide()
         renderOverlay()
+    }
+
+    private func hideAccessibilityGuide() {
+        accessibilityRefresh?.dispose()
+        accessibilityRefresh = nil
+        accessibilityGuide?.hide()
     }
 
     @objc private func enableMicrophone() {
         guard microphoneRequest == nil else { return }
         refreshPermissions()
-        guard !needsAccessibilityGuide else { return }
         switch microphoneAuthorization {
         case .notDetermined:
             microphoneRequest = Task { [weak self, request = permissions.requestMicrophone] in

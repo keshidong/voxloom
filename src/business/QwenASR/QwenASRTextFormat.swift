@@ -1,13 +1,18 @@
 import Foundation
 
 enum QwenASRTextFormat {
-    private static let digitCharacters = "0-9０-９零〇幺一二两兩三四五六七八九"
-    private static let integerCharacters = digitCharacters + "十百千万萬亿億"
+    private static let chineseDigitCharacters = "零〇幺一二两兩三四五六七八九"
+    private static let chineseIntegerUnits = "十百千万萬亿億"
+    private static let chineseIntegerCharacters = chineseDigitCharacters + chineseIntegerUnits
+    private static let digitCharacters = "0-9０-９" + chineseDigitCharacters
+    private static let integerCharacters = digitCharacters + chineseIntegerUnits
     private static let identifierCharacters = "A-Za-zＡ-Ｚａ-ｚ" + digitCharacters
     private static let wholeIdentifier = try! NSRegularExpression(
         pattern: "\\A\\s*([\(identifierCharacters)\\h]+?)\\s*[。．.!?！？]?\\s*\\z")
     private static let labeledIdentifier = try! NSRegularExpression(
         pattern: "(?:编号|验证码|序列号|邀请码|订单号|识别码)\\h*(?:是|为)?\\h*[:：]?\\h*([\(identifierCharacters)\\h]+)")
+    private static let buildNumber = try! NSRegularExpression(
+        pattern: "(?i)(?<![\\p{Latin}\\p{N}_])build(\\h*([\(chineseIntegerCharacters)]+))(?![\\p{Latin}\\p{N}_\(chineseIntegerCharacters)]|[点點.．]\\h*[\(integerCharacters)])")
     private static let decimal = try! NSRegularExpression(
         pattern: "(?<![A-Za-z\(integerCharacters)点點.．])([\(integerCharacters)]+)\\h*([点點.．])\\h*([\(digitCharacters)](?:\\h*[\(digitCharacters)])*)(?!\\h*[\(digitCharacters)点點]|[.．][\(integerCharacters)])(?:\\h+(?=\\p{Han}))?")
     private static let timeOfDay = ["上午", "下午", "早上", "中午", "傍晚", "晚上", "凌晨", "清晨"]
@@ -29,7 +34,8 @@ enum QwenASRTextFormat {
            let formatted = identifier(source.substring(with: match.range(at: 1)), hasLabel: false) {
             return formatted
         }
-        let identifiers = replacingMatches(of: labeledIdentifier, in: text, replacingGroup: 1) { match, source in
+        let buildNumbers = normalizingBuildNumbers(in: text)
+        let identifiers = replacingMatches(of: labeledIdentifier, in: buildNumbers, replacingGroup: 1) { match, source in
             identifier(source.substring(with: match.range(at: 1)), hasLabel: true)
         }
         return replacingMatches(of: decimal, in: identifiers, replacingGroup: 0) { match, source in
@@ -44,6 +50,12 @@ enum QwenASRTextFormat {
                       !(whole == "1" && fraction == "1" && after.hasPrefix("滴")) else { return nil }
             }
             return whole + "." + fraction
+        }
+    }
+
+    private static func normalizingBuildNumbers(in text: String) -> String {
+        replacingMatches(of: buildNumber, in: text, replacingGroup: 1) { match, source in
+            integer(source.substring(with: match.range(at: 2))).map { " " + $0 }
         }
     }
 
@@ -88,7 +100,8 @@ enum QwenASRTextFormat {
         formatter.numberStyle = .spellOut
         formatter.isLenient = false
         // A round trip rejects colloquial whole parts such as 一百二.
-        guard let value = formatter.number(from: canonical), formatter.string(from: value) == canonical,
+        guard let value = formatter.number(from: canonical),
+              formatter.string(from: value)?.replacingOccurrences(of: "〇", with: "零") == canonical,
               value.stringValue.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
         return value.stringValue
     }

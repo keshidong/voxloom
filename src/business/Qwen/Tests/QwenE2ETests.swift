@@ -23,15 +23,16 @@ private let engine = bundleResources?.appendingPathComponent("llama-completion")
             projector: root.appending(path: "models/mmproj-Qwen3-Omni-30B-A3B-Instruct-Q8_0.gguf")), server: server)
         let examples = [
             (file: "review.wav", draft: "负荷约用6.1秒。", context: "语音 转写 实测 音频 复核 约用 秒",
-             required: "复核", rejected: ["负荷"], number: "6.1"),
+             required: "复核", rejected: ["负荷"], number: "6.1", expected: "复核约用6.1秒。"),
             (file: "deploy.wav", draft: "刚才部属只用了9.2秒。", context: "服务 更新 环境 部署 记录 已完成",
-             required: "部署", rejected: ["部属"], number: "9.2"),
+             required: "部署", rejected: ["部属"], number: "9.2", expected: "刚才部署只用了9.2秒。"),
             (file: "load.wav", draft: "设备负荷达到6.1千瓦。", context: "试验 报表 复核 耗时 项目",
-             required: "负荷", rejected: ["复核"], number: "6.1"),
+             required: "负荷", rejected: ["复核"], number: "6.1", expected: "设备负荷达到6.1千瓦。"),
             (file: "load.wav", draft: "设备复核达到6.1千瓦。", context: "试验 设备 负荷 千瓦 工况 报表 复核",
-             required: "负荷", rejected: ["复核"], number: "6.1"),
+             required: "负荷", rejected: ["复核"], number: "6.1", expected: "设备负荷达到6.1千瓦。"),
             (file: "selection.wav", draft: "复核耗时1.09到1.14秒，选选制都正确。", context: "语音 复核 耗时 选 字 都 正确",
-             required: "选字都正确", rejected: ["选制", "选选"], number: "1.09到1.14秒"),
+             required: "选字都正确", rejected: ["选制", "选选"], number: "1.09到1.14秒",
+             expected: "复核耗时1.09到1.14秒，选字都正确。"),
         ]
         do {
             let filler = "部署 清单 服务 检查 review release status notes 环境 确认".split(separator: " ")
@@ -45,11 +46,15 @@ private let engine = bundleResources?.appendingPathComponent("llama-completion")
                 let start = ContinuousClock.now
                 let text = try await reviewer.review(.init(audio: audio, transcript: example.draft,
                     application: application, applicationContext: context))
-                if server != nil { print("Prepared Omni review \(example.file): \(start.duration(to: .now))") }
-                #expect(text.contains(example.required), Comment(rawValue: example.file))
-                #expect(!example.rejected.contains(where: text.contains), Comment(rawValue: example.file))
-                #expect(text.contains(example.number), Comment(rawValue: example.file))
-                #expect(!text.contains("〔") && !text.contains("／"), Comment(rawValue: example.file))
+                if server != nil {
+                    print("Prepared Omni review \(example.file): \(start.duration(to: .now))")
+                    #expect(text == example.expected, Comment(rawValue: example.file))
+                } else {
+                    #expect(text.contains(example.required), Comment(rawValue: example.file))
+                    #expect(!example.rejected.contains(where: text.contains), Comment(rawValue: example.file))
+                    #expect(text.contains(example.number), Comment(rawValue: example.file))
+                    #expect(!text.contains("〔") && !text.contains("／"), Comment(rawValue: example.file))
+                }
             }
         } catch {
             await server?.shutdown()

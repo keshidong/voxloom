@@ -193,20 +193,25 @@ public actor QwenOmniAudioReviewer: AudioReviewing {
         let audioPart: [String: Any] = ["type": "input_audio",
                                         "input_audio": ["data": audio.base64EncodedString(), "format": "wav"]]
         let trailingText = try json(suffix)
-        return try chatRequest(parts: [textPart(window.prefix), audioPart, textPart(trailingText)], maxTokens: 2_048)
+        // Let llama-server continue the fixed JSON opening under the existing response schema.
+        return try chatRequest(parts: [textPart(window.prefix), audioPart, textPart(trailingText)],
+                               maxTokens: 2_048, assistantPrefill: "{\"transcript\":\"")
     }
 
     private static func textPart(_ text: String) -> [String: Any] {
         ["type": "text", "text": text + "\n"]
     }
 
-    private static func chatRequest(parts: [[String: Any]], maxTokens: Int) throws -> Data {
+    private static func chatRequest(parts: [[String: Any]], maxTokens: Int, assistantPrefill: String? = nil) throws -> Data {
         let schema = try JSONSerialization.jsonObject(with: Data(responseSchema.utf8))
         let system = instructions + "\n窗口参考分成窗口前文和与初稿一起提供的最近词汇，两个部分都可用于判断术语。"
-        let messages: [[String: Any]] = [
+        var messages: [[String: Any]] = [
             ["role": "system", "content": system],
             ["role": "user", "content": parts]
         ]
+        if let assistantPrefill {
+            messages.append(["role": "assistant", "content": assistantPrefill])
+        }
         return try JSONSerialization.data(withJSONObject: [
             "messages": messages, "max_tokens": maxTokens, "temperature": 0, "cache_prompt": true,
             "response_format": ["type": "json_object", "schema": schema]

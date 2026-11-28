@@ -74,6 +74,17 @@ struct QwenASRRecognizerTests {
         #expect(result == Transcript(text: example[1], language: "zh"))
     }
 
+    @Test(arguments: [
+        ["Build 二十已替换 Build 十九。", "Build 20已替换 Build 19。"],
+        ["build一百零七通过了，BUILD 两百还在测试。", "build 107通过了，BUILD 200还在测试。"],
+        ["Build 20通过了，十全十美。", "Build 20通过了，十全十美。"],
+        ["rebuild 二十次，下午三点开始。", "rebuild 二十次，下午三点开始。"],
+    ])
+    func formatsSpokenBuildNumbersBeforeReturningTheASRTranscript(example: [String]) async throws {
+        let result = try await formattedTranscript(from: example[0])
+        #expect(result.text == example[1])
+    }
+
     private func formattedTranscript(from text: String) async throws -> Transcript {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)

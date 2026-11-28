@@ -946,6 +946,180 @@ import Testing
         app.settingsWindow.window?.orderOut(nil)
         app.overlay.panel.orderOut(nil)
     }
+
+    @Test func packagedAppOpensTheAccessibilityDragGuideAndRefreshesTrustOnReturn() async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let bundle = root.appending(path: "Voxloom.app")
+        try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var trusted = false
+        var systemSettingsOpens = 0
+        var systemPrompts = 0
+        let permissions = DictationPermissions(isTrusted: { trusted }, canPostEvents: { trusted },
+            requestAccessibility: { systemPrompts += 1 }, microphoneAuthorization: { .authorized },
+            applicationBundleURL: bundle, openAccessibilitySettings: { systemSettingsOpens += 1 })
+        let app = VoxloomCoordinator(root: root, activate: {}, permissions: permissions)
+        app.connectViews()
+        defer {
+            app.settingsWindow.window?.orderOut(nil)
+            app.overlay.panel.orderOut(nil)
+        }
+
+        app.overlay.enableAccessibility.performClick(nil)
+
+        #expect(systemSettingsOpens == 0)
+        #expect(systemPrompts == 0)
+        let guide = try #require(NSApp.windows.first { $0.title == "辅助功能授权" && $0.isVisible })
+        let content = try #require(guide.contentView)
+        try #require(findButton(labeled: "打开系统设置", in: content)).performClick(nil)
+        #expect(systemSettingsOpens == 1)
+
+        trusted = true
+        app.applicationDidBecomeActive(Notification(name: NSApplication.didBecomeActiveNotification))
+        #expect(!guide.isVisible)
+        #expect(app.overlay.enableAccessibility.isHiddenOrHasHiddenAncestor)
+        #expect(!app.settingsWindow.enableAccessibility.isEnabled)
+        await app.stop()
+    }
+
+    @Test func accessibilityGuideRevealsTheRunningAppAndCanBeReopenedFromSettings() async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let bundle = root.appending(path: "Voxloom.app")
+        try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var revealed: [URL] = []
+        var settingsOpens = 0
+        let app = VoxloomCoordinator(root: root, activate: {}, permissions: .init(isTrusted: { false },
+            microphoneAuthorization: { .authorized }, applicationBundleURL: bundle,
+            openAccessibilitySettings: { settingsOpens += 1 }, revealAccessibilityApplication: { revealed.append($0) }))
+        app.connectViews()
+        defer {
+            app.settingsWindow.window?.orderOut(nil)
+            app.overlay.panel.orderOut(nil)
+        }
+
+        app.overlay.enableAccessibility.performClick(nil)
+        let guide = try #require(NSApp.windows.first { $0.title == "辅助功能授权" && $0.isVisible })
+        defer { guide.orderOut(nil) }
+        let content = try #require(guide.contentView)
+        let settingsButton = try #require(findButton(labeled: "打开系统设置", in: content))
+        #expect(sequence(first: settingsButton as NSView, next: { $0.superview }).contains { $0 is AccessibilityAppDragView })
+        #expect(findButton(labeled: "已开启麦克风", in: content)?.isEnabled == false)
+        settingsButton.performClick(nil)
+        #expect(settingsOpens == 1)
+        try #require(findButton(labeled: "在 Finder 中显示", in: content)).performClick(nil)
+        #expect(revealed == [bundle])
+        guide.performClose(nil)
+        #expect(!guide.isVisible)
+        #expect(app.overlay.deferAccessibility.isHiddenOrHasHiddenAncestor)
+
+        app.showSettings()
+        app.settingsWindow.enableAccessibility.performClick(nil)
+        #expect(guide.isVisible)
+        #expect(settingsOpens == 1)
+        await app.stop()
+    }
+
+    @Test func permissionGuideRefreshesWhileSystemSettingsIsOpen() async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let bundle = root.appending(path: "Voxloom.app")
+        try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let clock = HistoricalScheduler(initialClock: Date(timeIntervalSince1970: 0))
+        var accessibility = false
+        var microphone: MicrophoneCapture.Authorization = .notDetermined
+        var microphoneRequests = 0
+        let permissions = DictationPermissions(isTrusted: { accessibility }, canPostEvents: { accessibility },
+            microphoneAuthorization: { microphone }, requestMicrophone: { microphoneRequests += 1; return true },
+            applicationBundleURL: bundle, openAccessibilitySettings: {})
+        let app = VoxloomCoordinator(root: root, activate: {}, permissions: permissions, keyScheduler: clock)
+        app.connectViews()
+        defer { app.overlay.panel.orderOut(nil) }
+        app.overlay.enableAccessibility.performClick(nil)
+        let guide = try #require(NSApp.windows.first { $0.title == "辅助功能授权" && $0.isVisible })
+        defer { guide.orderOut(nil) }
+        let content = try #require(guide.contentView)
+        let microphoneButton = try #require(findButton(labeled: "授权麦克风", in: content))
+        #expect(microphoneButton.isEnabled)
+
+        accessibility = true
+        clock.advanceTo(clock.clock.addingTimeInterval(0.6))
+        #expect(guide.isVisible)
+        #expect(findButton(labeled: "已开启辅助功能", in: content)?.isEnabled == false)
+        #expect(microphoneButton.isEnabled)
+        #expect(microphoneRequests == 0)
+
+        microphone = .authorized
+        clock.advanceTo(clock.clock.addingTimeInterval(0.6))
+        #expect(!guide.isVisible)
+        await app.stop()
+    }
+
+    @Test func microphoneCanBeAuthorizedBeforeAccessibility() async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let bundle = root.appending(path: "Voxloom.app")
+        try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var microphone: MicrophoneCapture.Authorization = .notDetermined
+        var trusted = false
+        let permissions = DictationPermissions(isTrusted: { trusted }, canPostEvents: { trusted },
+            microphoneAuthorization: { microphone }, requestMicrophone: { microphone = .authorized; return true },
+            applicationBundleURL: bundle, openAccessibilitySettings: {})
+        let app = VoxloomCoordinator(root: root, activate: {}, permissions: permissions)
+        app.connectViews()
+        defer { app.overlay.panel.orderOut(nil) }
+        app.overlay.enableAccessibility.performClick(nil)
+        let guide = try #require(NSApp.windows.first { $0.title == "辅助功能授权" && $0.isVisible })
+        defer { guide.orderOut(nil) }
+        let content = try #require(guide.contentView)
+        let microphoneButton = try #require(findButton(labeled: "授权麦克风", in: content))
+        try #require(microphoneButton.isEnabled)
+        microphoneButton.performClick(nil)
+
+        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+        while microphone != .authorized && ContinuousClock.now < deadline { await Task.yield() }
+        #expect(microphone == .authorized)
+        app.applicationDidBecomeActive(Notification(name: NSApplication.didBecomeActiveNotification))
+        #expect(guide.isVisible)
+        #expect(findButton(labeled: "已开启麦克风", in: content)?.isEnabled == false)
+        #expect(findButton(labeled: "打开系统设置", in: content)?.isEnabled == true)
+
+        trusted = true
+        app.applicationDidBecomeActive(Notification(name: NSApplication.didBecomeActiveNotification))
+        #expect(!guide.isVisible)
+        await app.stop()
+    }
+
+    @Test func permissionGuideExplainsHowToReplaceAnOldAccessibilityEntry() throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let application = root.appending(path: "Voxloom Preview.app")
+        let contents = application.appending(path: "Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let info = ["CFBundleIdentifier": "dev.voxloom.test.permission-name", "CFBundlePackageType": "APPL",
+                    "CFBundleDisplayName": "小声哔哔 Debug"]
+        let plist = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+        try plist.write(to: contents.appending(path: "Info.plist"))
+        let guide = AccessibilityGuide(application: application)
+        let content = try #require(guide.window?.contentView)
+        let message = "在辅助功能列表选中「小声哔哔」，点「−」，再拖入当前卡片并打开开关。"
+        let recovery = try #require(findButton(labeled: "拖入没反应？", in: content))
+        #expect(containsLabel("开启 小声哔哔 听写", in: content))
+        #expect(!containsLabel(message, in: content))
+
+        recovery.performClick(nil)
+        #expect(containsLabel(message, in: content))
+        guide.update(accessibilityGranted: false, microphone: .authorized, requestingMicrophone: false)
+        #expect(containsLabel(message, in: content))
+
+        guide.update(accessibilityGranted: true, microphone: .authorized, requestingMicrophone: false)
+        #expect(!containsLabel(message, in: content))
+    }
 }
 
 @MainActor struct VoxloomDraftApplicationTests {
