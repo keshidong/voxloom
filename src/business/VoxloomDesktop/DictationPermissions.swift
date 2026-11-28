@@ -16,6 +16,13 @@ import SpeechInput
             NSWorkspace.shared.open(url)
         }
     }
+    var applicationBundleURL: URL? = Bundle.main.bundleURL
+    var openAccessibilitySettings: () -> Void = {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+    var revealAccessibilityApplication: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
 
     var canInsert: Bool { isTrusted() && canPostEvents() }
 
