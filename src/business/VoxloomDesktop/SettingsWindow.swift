@@ -7,6 +7,7 @@ import SpeechFoundation
     let correction = NSPopUpButton()
     let language = NSPopUpButton()
     let vocabulary = NSTextField()
+    let automaticVocabulary = NSButton(checkboxWithTitle: "自动学习词汇", target: nil, action: nil)
     let gpu = NSButton(checkboxWithTitle: "使用 GPU 加速 Whisper 和 Omni", target: nil, action: nil)
     let voiceIsolation = NSButton(checkboxWithTitle: "只保留我的声音（实验）", target: nil, action: nil)
     let enableAccessibility = NSButton(title: "启用辅助功能", target: nil, action: nil)
@@ -31,15 +32,21 @@ import SpeechFoundation
     var onClose: (() -> Void)?
     var onRetryModel: ((String) -> Void)?
     var onTriggerCapture: ((Bool) -> Void)?
+    var onShowVocabulary: (() -> Void)?
+    @objc private func showVocabulary() { onShowVocabulary?() }
     #if DEBUG
     var onShowOmniContext: (() -> Void)?
+    var onShowLearningActivity: (() -> Void)?
+    var onShowInputReadbackCheck: (() -> Void)?
 
     @objc private func showOmniContext() { onShowOmniContext?() }
+    @objc private func showLearningActivity() { onShowLearningActivity?() }
+    @objc private func showInputReadbackCheck() { onShowInputReadbackCheck?() }
     #endif
 
     init(settings: DictationSettings, hasModelDownloads: Bool = false, supportsOmni: Bool = false) {
         correctionModels = supportsOmni ? DictationCorrectionModel.allCases : [.off]
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: hasModelDownloads ? 790 : 690),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: hasModelDownloads ? 822 : 722),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "\(VoxloomIdentity.displayName()) 设置"
         window.isReleasedWhenClosed = false
@@ -76,7 +83,7 @@ import SpeechFoundation
                                   (language, "语言"), (vocabulary, "词汇提示")] {
             control.setAccessibilityLabel(label)
         }
-        for control in [recognition, correction, language, gpu, voiceIsolation] {
+        for control in [recognition, correction, language, gpu, voiceIsolation, automaticVocabulary] {
             control.target = self
             control.action = #selector(changed)
         }
@@ -109,8 +116,17 @@ import SpeechFoundation
         let separator = NSBox()
         separator.boxType = .separator
         let voiceSection = makeVoiceSection()
+        automaticVocabulary.toolTip = "使用本地 Omni 在空闲时从已确认的编辑学习词汇。"
+        let vocabularyControls = NSStackView(views: [automaticVocabulary,
+            NSButton(title: "查看词库…", target: self, action: #selector(showVocabulary))])
+        vocabularyControls.alignment = .centerY
+        vocabularyControls.spacing = 9
+        #if DEBUG
+        vocabularyControls.addArrangedSubview(NSButton(title: "学习活动…", target: self, action: #selector(showLearningActivity)))
+        vocabularyControls.addArrangedSubview(NSButton(title: "测试读回…", target: self, action: #selector(showInputReadbackCheck)))
+        #endif
         let stack = NSStackView(views: [heading, hint, models, recognitionDownload, correctionDownload,
-                                       gpu,
+                                       gpu, vocabularyControls,
                                        separator, voiceSection, permissionHeading, keyboard, permissions])
         #if DEBUG
         if correctionModels.contains(.omni) {
@@ -176,9 +192,8 @@ import SpeechFoundation
             recognitionDownload.render(model.title, status: recognitionStatus)
             recognitionDownload.onRetry = { [weak self] in self?.onRetryModel?(model.rawValue) }
         }
-        let correctionModel = settings.correctionModel
-        let correctionGroup = correctionModel.downloadGroup
-        correctionDownload.render(correctionModel.title, status: correctionGroup.flatMap(setup.statusIfAvailable))
+        let correctionGroup = settings.omniDownloadGroup
+        correctionDownload.render(DictationCorrectionModel.omni.title, status: correctionGroup.flatMap(setup.statusIfAvailable))
         isolationDownload.render("人声分离模型", status: settings.usesVoiceIsolation ? setup.status(for: "voiceIsolation") : nil)
         correctionDownload.onRetry = correctionGroup.map { group in { [weak self] in self?.onRetryModel?(group) } }
         isolationDownload.onRetry = { [weak self] in self?.onRetryModel?("voiceIsolation") }
@@ -273,6 +288,8 @@ import SpeechFoundation
             ? settings.correctionModel.title : DictationCorrectionModel.off.title)
         language.selectItem(at: RecognitionLanguage.allCases.firstIndex(of: settings.language) ?? 0)
         vocabulary.stringValue = settings.vocabulary
+        automaticVocabulary.state = settings.learnsVocabulary ? .on : .off
+        automaticVocabulary.isEnabled = correctionModels.contains(.omni) || settings.learnsVocabulary
         gpu.state = settings.usesGPU ? .on : .off
         voiceIsolation.state = settings.usesVoiceIsolation ? .on : .off
     }
@@ -288,6 +305,7 @@ import SpeechFoundation
         selected.language = RecognitionLanguage.allCases[language.indexOfSelectedItem]
         selected.correctionModel = correctionModels[correction.indexOfSelectedItem]
         selected.vocabulary = String(vocabulary.stringValue.prefix(240))
+        selected.learnsVocabulary = automaticVocabulary.state == .on
         selected.usesGPU = gpu.state == .on
         selected.usesVoiceIsolation = voiceIsolation.state == .on
         onChange?(selected)

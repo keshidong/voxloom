@@ -113,6 +113,21 @@ VOXLOOM_TEST_OMNI_CONTEXT_FIXTURES="$fixtures" bash scripts/swift-command.sh tes
 
 在同一条测试命令前设置 `VOXLOOM_TEST_OMNI_SERVER="$PWD/.runtime/llama-build/bin/llama-server"` 可走私有套接字的预热路径。测试对每段录音先预热 300 词窗口上下文，再计时并验证复核结果。
 
+### 自动词库评测
+
+语料逐条记录转录初稿、编辑后的文本和应当记住的词对。`expected` 为空的用例检查日常改写、切换人物、追加内容和数字格式会不会误入库。手工构造的人名覆盖姓、名字中间和末尾的单字误识别，也覆盖单独重打全名。 [评测语料](../src/business/Qwen/Tests/Fixtures/VocabularyLearningCases.jsonl)
+
+`fleurs_synthetic_error` 使用本仓库 FLEURS 普通话测试样本的参考文字，按 `sourceID` 对应原始句子 ID，初稿里的错误为人工构造。文本来自 Google FLEURS，许可为 CC BY 4.0。 [固定版本](https://huggingface.co/datasets/google/fleurs/tree/3c5cd38623376cb92bc769d5193891b564853276) [许可](https://creativecommons.org/licenses/by/4.0/)
+
+`hyporadise_preview` 截取 Peaceful Data 的 HyPoradise-v0 页面所展示的 ATIS 识别候选与参考稿。`sourceID` 和 `hypothesisRank` 记录上游样本和候选排序。上游标注 MIT 许可。 [上游语料及预览](https://huggingface.co/datasets/PeacefulData/HyPoradise-v0)
+
+第一条命令把标注词对和 `rejected` 中的反例交给本地入库规则。带有 `localAdmissionKnownIssue` 的样本会把当前漏学报告为已知失败。第二条在已准备好 Omni 权重和运行时的机器上运行，从同一份语料提取候选，逐条核对完整词对和专名分类，并检查学习结果能否进入后续转录的词表。
+
+```bash
+bash scripts/swift-command.sh test --filter vocabularyEvaluationCorpusChecksLocalAdmissionAgainstGold
+VOXLOOM_TEST_OMNI_VOCABULARY=1 bash scripts/swift-command.sh test --filter omniLearnsFromVocabularyEvaluationCorpus
+```
+
 ## 覆盖率门槛
 
 以下是开发质量门槛，不是已经达到的实际结果。

@@ -68,7 +68,7 @@ import RxSwift
     private var selectingTrigger = false
     private var hold: Hold?
     var isGlobal: Bool { global != nil }
-    var onUnclaimedKeyDown: (() -> Void)?
+    var onTypingActivity: ((Bool) -> Void)?
     var onConfirmDraftWithReturn: (() -> Bool)?
 
     init(input: DictationKeyInput, isTrusted: @escaping () -> Bool,
@@ -208,7 +208,7 @@ import RxSwift
         case .flagsChanged: modifierChanged(event)
         case .keyDown:
             cancelHold()
-            onUnclaimedKeyDown?()
+            onTypingActivity?(Self.isPlainReturn(event))
         default: break
         }
     }

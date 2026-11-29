@@ -4,11 +4,27 @@ import AppKit
 import SpeechInput
 
 struct SystemTextInput {
-    var attribute: (String, AXUIElement) -> CFTypeRef? = readAttribute
-    var isSettable: (String, AXUIElement) -> Bool = attributeIsSettable
-    var textForRange: (NSRange, AXUIElement) -> CFTypeRef? = readTextRange
-    var contextChildren: (AXUIElement) -> [AXUIElement] = readContextChildren
+    struct AttributeRead {
+        let status: AXError
+        let value: CFTypeRef?
 
+        var failureLabel: String {
+            switch status {
+            case .success: value == nil ? "无返回值" : "类型不符"
+            case .attributeUnsupported, .parameterizedAttributeUnsupported, .notImplemented: "不支持"
+            case .noValue: "无值"
+            case .cannotComplete: "调用未完成（可能超时）"
+            case .invalidUIElement: "元素已失效"
+            case .apiDisabled: "辅助功能未启用"
+            default: "AX 错误 \(status.rawValue)"
+            }
+        }
+    }
+
+    var readAttribute: (String, AXUIElement) -> AttributeRead = systemReadAttribute
+    var isSettable: (String, AXUIElement) -> Bool = attributeIsSettable
+    var readTextRange: (NSRange, AXUIElement) -> AttributeRead = systemReadTextRange
+    var contextChildren: (AXUIElement) -> [AXUIElement] = readContextChildren
     var inputActivity: () -> [UInt32] = readInputActivity
 
     private struct FocusedInput {
@@ -24,6 +40,8 @@ struct SystemTextInput {
 
     private static let documentRoles = ["AXWebArea", kAXLayoutAreaRole]
     // Full snapshots locate the paste. Only the confirmed insertion is sent to vocabulary learning.
+    private static let learningSnapshotByteLimit = 32 * 1024
+    private static let learningTextRangeLimit = 16 * 1024
 
     struct FieldIdentity {
         let identifier: String
@@ -47,6 +65,154 @@ struct SystemTextInput {
 
     static func captureWindowFocus(_ pid: pid_t) -> (() -> Bool)? {
         SystemTextInput().captureWindowFocus(in: application(pid))
+    }
+
+    @MainActor static func captureLearningField(_ pid: pid_t) -> VocabularyFieldAccess? {
+        let bundleIdentifier = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        return SystemTextInput().learningField(in: application(pid), bundleIdentifier: bundleIdentifier,
+                                               isFrontmost: { SystemPaste.foregroundTarget() == pid })
+    }
+
+    #if DEBUG
+    @MainActor static func observeFocusedField(_ pid: pid_t, changed: @escaping () -> Void) -> (() -> Void) {
+        let app = application(pid)
+        let reader = SystemTextInput()
+        let bundleIdentifier = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        let observation = FocusedTextObservation(pid: pid, application: app, focusedElement: {
+            guard let input = reader.focusedReadbackInput(in: app, bundleIdentifier: bundleIdentifier),
+                  !Self.isTerminalScreen(input, bundleIdentifier: bundleIdentifier) else { return nil }
+            return input.element
+        }, onChange: changed)
+        return { observation.stop() }
+    }
+    #endif
+
+    @MainActor func learningField(in app: AXUIElement, bundleIdentifier: String? = nil,
+                                  isFrontmost: @escaping () -> Bool) -> VocabularyFieldAccess? {
+        guard isFrontmost(), let original = focusedReadbackInput(in: app, bundleIdentifier: bundleIdentifier) else { return nil }
+        let identity = fieldIdentity(original)
+        let id = UUID()
+        var lastReadElement = original.element
+
+        func readSnapshot(_ input: FocusedInput) -> VocabularyFieldAccess.Read {
+            guard !Self.isTerminalScreen(input, bundleIdentifier: bundleIdentifier) else {
+                return .failure(.init(detail: "终端屏幕含命令和输出，辅助功能未提供独立的命令输入区"))
+            }
+            return editableText(of: input).map { DictationInputSnapshot(field: id, text: $0, selection: input.selection) }
+        }
+
+        return VocabularyFieldAccess(isFrontmost: isFrontmost) {
+            guard isFrontmost() else { return .failure(.init(detail: "前台 App 已变化")) }
+            guard let current = focusedReadbackInput(in: app, bundleIdentifier: bundleIdentifier) else {
+                return .failure(.init(detail: "无法重新定位聚焦的编辑区"))
+            }
+            guard CFEqual(original.element, current.element) || identity?.matches(fieldIdentity(current)) == true else {
+                return .failure(.init(detail: "聚焦的编辑区已变化"))
+            }
+            let snapshot = readSnapshot(current)
+            guard isFrontmost() else { return .failure(.init(detail: "前台 App 已变化")) }
+            if case .success = snapshot { lastReadElement = current.element }
+            return snapshot
+        } snapshotAfterSwitch: {
+            // Focus can already point to a different editor when the activation notification arrives.
+            let element = lastReadElement
+            guard let role = attribute(kAXRoleAttribute, element) as? String, role == original.role,
+                  attribute(kAXSubroleAttribute, element) as? String != kAXSecureTextFieldSubrole,
+                  attribute(kAXIsEditableAttribute, element) as? Bool != false,
+                  let input = textInput(element, role: role) else {
+                return .failure(.init(detail: "切换 App 后原编辑区已不可读取"))
+            }
+            return readSnapshot(input)
+        }
+    }
+
+    private static func isTerminalScreen(_ input: FocusedInput, bundleIdentifier: String?) -> Bool {
+        bundleIdentifier == "com.apple.Terminal" && input.role == kAXTextAreaRole
+    }
+
+    private func focusedReadbackInput(in app: AXUIElement, bundleIdentifier: String?) -> FocusedInput? {
+        guard let reported = focusedTextInput(in: app) else { return nil }
+        guard reported.role == kAXTextAreaRole,
+              !Self.isTerminalScreen(reported, bundleIdentifier: bundleIdentifier) else { return reported }
+
+        // Some rich editors report a containing text area without an AXFocusedUIElement link to its editor.
+        let maxNodes = 12
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(40))
+        let children = contextChildren(reported.element)
+        guard children.count <= maxNodes else { return reported }
+        var candidates = children.map { (element: $0, canDescend: true) }
+        var next = 0
+        var match: FocusedInput?
+        while next < candidates.count, ContinuousClock.now < deadline {
+            let (element, canDescend) = candidates[next]
+            next += 1
+            guard !CFEqual(element, reported.element),
+                  let role = attribute(kAXRoleAttribute, element) as? String else { continue }
+            if attribute(kAXFocusedAttribute, element) as? Bool == true {
+                guard (attribute(kAXSubroleAttribute, element) as? String) != kAXSecureTextFieldSubrole else { return nil }
+                if attribute(kAXIsEditableAttribute, element) as? Bool != false,
+                   let input = textInput(element, role: role) {
+                    if let match, !CFEqual(match.element, element) { return nil }
+                    match = input
+                }
+            }
+            if canDescend, role == kAXGroupRole || role == kAXScrollAreaRole || Self.documentRoles.contains(role) {
+                let nested = contextChildren(element)
+                guard nested.count <= maxNodes - candidates.count else { return match == nil ? reported : nil }
+                candidates.append(contentsOf: nested.map { (element: $0, canDescend: false) })
+            }
+        }
+        guard next == candidates.count else { return match == nil ? reported : nil }
+        return match ?? reported
+    }
+
+    private func editableText(of input: FocusedInput) -> Result<String, VocabularyFieldAccess.ReadFailure> {
+        let element = input.element
+        let value = readAttribute(kAXValueAttribute, element)
+        let direct = Self.plainText(value.value)
+        let count = readAttribute(kAXNumberOfCharactersAttribute, element)
+        let declaredLength = (count.value as? NSNumber)?.intValue
+        if let direct, declaredLength == nil || declaredLength == direct.utf16.count {
+            return Self.checkedText(direct, input: input, count: count)
+        }
+        let valueFailure = direct.map { "AXValue：\($0.utf8.count) 字节，与控件报告长度不一致" }
+            ?? "AXValue：\(value.failureLabel)"
+        guard let length = declaredLength else {
+            return .failure(.init(detail: "\(valueFailure)\nAXNumberOfCharacters：\(count.failureLabel)"))
+        }
+        guard (0...Self.learningTextRangeLimit).contains(length) else {
+            return .failure(.init(detail: "\(valueFailure)\nAXNumberOfCharacters：超出可取样范围"))
+        }
+        if length == 0, direct == nil || input.selection == NSRange(location: 0, length: 0) { return .success("") }
+        let range = readTextRange(NSRange(location: 0, length: length), element)
+        guard let text = Self.plainText(range.value) else {
+            return .failure(.init(detail: "\(valueFailure)\nAXStringForRange / AXAttributedStringForRange：\(range.failureLabel)"))
+        }
+        if direct != nil, text.utf16.count != length || input.selection.map({ NSMaxRange($0) > length }) == true {
+            return .failure(.init(detail: "\(valueFailure)\n文本范围与控件报告的长度或选区不一致"))
+        }
+        return Self.checkedText(text, input: input, count: count)
+    }
+
+    private static func checkedText(_ text: String, input: FocusedInput,
+                                    count: AttributeRead) -> Result<String, VocabularyFieldAccess.ReadFailure> {
+        let byteCount = text.utf8.count
+        guard byteCount <= learningSnapshotByteLimit else {
+            let length = (count.value as? NSNumber)?.stringValue ?? count.failureLabel
+            let selection = input.selection.map(NSStringFromRange) ?? "未提供"
+            return .failure(.init(detail: """
+                编辑区文本超出可取样大小
+                AXRole：\(input.role)
+                UTF-8：\(byteCount) 字节
+                AXNumberOfCharacters：\(length)
+                AXSelectedTextRange：\(selection)
+                """))
+        }
+        return .success(text)
+    }
+
+    private static func plainText(_ value: CFTypeRef?) -> String? {
+        (value as? String) ?? (value as? NSAttributedString)?.string
     }
 
     static func applicationInfo(_ pid: pid_t) -> DictationApplication? {
@@ -204,29 +370,39 @@ struct SystemTextInput {
         return NSRange(location: range.location, length: range.length)
     }
 
-    private static func readTextRange(_ range: NSRange, of element: AXUIElement) -> CFTypeRef? {
+    private static func systemReadTextRange(_ range: NSRange, of element: AXUIElement) -> AttributeRead {
         var region = CFRange(location: range.location, length: range.length)
-        guard let parameter = AXValueCreate(.cfRange, &region) else { return nil }
-        var value: CFTypeRef?
-        for name in [kAXStringForRangeParameterizedAttribute, kAXAttributedStringForRangeParameterizedAttribute] {
-            if AXUIElementCopyParameterizedAttributeValue(element, name as CFString, parameter, &value) == .success {
-                return value
-            }
+        guard let parameter = AXValueCreate(.cfRange, &region) else { return .init(status: .illegalArgument, value: nil) }
+        func read(_ name: String) -> AttributeRead {
+            var value: CFTypeRef?
+            let status = AXUIElementCopyParameterizedAttributeValue(element, name as CFString, parameter, &value)
+            return .init(status: status, value: status == .success ? value : nil)
         }
-        return nil
+        let plain = read(kAXStringForRangeParameterizedAttribute)
+        if plainText(plain.value) != nil { return plain }
+        let rich = read(kAXAttributedStringForRangeParameterizedAttribute)
+        return plainText(rich.value) == nil && plain.status == .cannotComplete ? plain : rich
     }
 
     private static func readContextChildren(_ element: AXUIElement) -> [AXUIElement] {
-        let children = (readAttribute(kAXChildrenAttribute, of: element) as? [AXUIElement])
-            ?? (readAttribute(kAXVisibleChildrenAttribute, of: element) as? [AXUIElement]) ?? []
+        let children = (systemReadAttribute(kAXChildrenAttribute, of: element).value as? [AXUIElement])
+            ?? (systemReadAttribute(kAXVisibleChildrenAttribute, of: element).value as? [AXUIElement]) ?? []
         for child in children { AXUIElementSetMessagingTimeout(child, 0.07) }
         return children
     }
 
-    private static func readAttribute(_ name: String, of element: AXUIElement) -> CFTypeRef? {
+    private func attribute(_ name: String, _ element: AXUIElement) -> CFTypeRef? {
+        readAttribute(name, element).value
+    }
+
+    private func textForRange(_ range: NSRange, _ element: AXUIElement) -> CFTypeRef? {
+        readTextRange(range, element).value
+    }
+
+    private static func systemReadAttribute(_ name: String, of element: AXUIElement) -> AttributeRead {
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
-        return value
+        let status = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+        return .init(status: status, value: status == .success ? value : nil)
     }
 
     private static func attributeIsSettable(_ name: String, on element: AXUIElement) -> Bool {

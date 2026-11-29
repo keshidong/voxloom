@@ -55,6 +55,8 @@ import SpeechInput
     private let insertion: CaretInsertion
     private let prepareVoiceIsolation: () throws -> VoiceIsolationPreparation
     private let recognitionAvailable: (DictationSettings) -> Bool
+    private let vocabularyLearning: DictationVocabularyLearning?
+    private let vocabularySampling: VocabularyEditSampling?
     private var session: DictationSession?
     private var observation: (any Disposable)?
     private var startup: Task<Void, Never>?
@@ -72,7 +74,8 @@ import SpeechInput
              throw VoiceIsolationSetupError.unavailable
          },
          recognitionAvailable: @escaping (DictationSettings) -> Bool = { _ in true },
-         audioReviewer: @escaping (DictationSettings) -> (any AudioReviewing)? = { _ in nil }) {
+         audioReviewer: @escaping (DictationSettings) -> (any AudioReviewing)? = { _ in nil },
+         vocabularyLearning: DictationVocabularyLearning? = nil, vocabularyScheduler: any SchedulerType = MainScheduler.instance) {
         self.settings = settings
         self.capture = capture
         makeRecognizer = recognizer
@@ -80,6 +83,8 @@ import SpeechInput
         self.insertion = insertion
         self.prepareVoiceIsolation = prepareVoiceIsolation
         self.recognitionAvailable = recognitionAvailable
+        self.vocabularyLearning = vocabularyLearning
+        vocabularySampling = vocabularyLearning.map { VocabularyEditSampling(learning: $0, scheduler: vocabularyScheduler) }
     }
 
     func handle(_ action: FunctionKeyGesture.Action, from source: RecordingSource = .keyboard) {
@@ -112,6 +117,10 @@ import SpeechInput
 
     func apply(_ settings: DictationSettings) {
         self.settings = settings
+        if !settings.learnsVocabulary {
+            vocabularySampling?.endTracking()
+            vocabularySampling?.resetDraft()
+        }
         onChange?()
     }
 
@@ -120,16 +129,31 @@ import SpeechInput
         heldRecording?.returnTarget = nil
     }
 
+    func keyboardActivity(isReturn: Bool) { vocabularySampling?.keyboardActivity(isReturn: isReturn) }
+
+    func frontmostApplicationChanged() { vocabularySampling?.frontmostChanged() }
+
     func prepareForFirstRecording() {
         guard canStart, settings.model == .qwen, activeEngine == nil, recognitionAvailable(settings) else { return }
         let recognizer = makeRecognizer(settings)
         activeEngine = (RecognitionEngine(settings), recognizer)
-        enginePreparation = Task(priority: .utility) { await recognizer.prepare() }
+        vocabularyLearning?.setForegroundActive(true)
+        enginePreparation = Task(priority: .utility) { [weak self] in
+            await recognizer.prepare()
+            guard !Task.isCancelled, let self else { return }
+            enginePreparation = nil
+            updateVocabularyActivity()
+        }
     }
 
     func edit(_ text: String, basedOn visibleText: String, replacedRange: NSRange? = nil) {
         notice = nil
-        session?.edit(text, basedOn: visibleText, replacedRange: replacedRange)
+        guard let session else { return }
+        let previous = session.state.text
+        session.edit(text, basedOn: visibleText, replacedRange: replacedRange)
+        if previous == visibleText, session.state.text != previous, session.state.text == text {
+            vocabularySampling?.recordDraftEdit(before: visibleText, after: text)
+        }
     }
 
     func clearOrCancel(notice: String? = nil) {
@@ -141,6 +165,7 @@ import SpeechInput
             return
         }
         let cancelRecording = !canStart
+        vocabularySampling?.resetDraft()
         insertionRequest = nil
         heldRecording = nil
         self.notice = notice
@@ -150,6 +175,7 @@ import SpeechInput
             editedTarget = nil
             session?.cancel()
         }
+        updateVocabularyActivity()
         onChange?()
     }
 
@@ -160,6 +186,9 @@ import SpeechInput
 
     func shutdown() async {
         discardReturnTarget()
+        vocabularySampling?.endTracking()
+        vocabularySampling?.resetDraft()
+        await vocabularyLearning?.shutdown()
         heldRecording = nil
         editedTarget = nil
         insertionRequest = nil
@@ -181,6 +210,11 @@ import SpeechInput
             return
         }
         let existingText = didSendInsertion ? "" : (previous?.state.text ?? "")
+        vocabularyLearning?.setForegroundActive(true)
+        vocabularySampling?.endTracking()
+        if existingText.isEmpty { vocabularySampling?.resetDraft() }
+        let vocabulary = vocabularyLearning?.recognitionContext(manual: selected.vocabulary,
+            byteLimit: selected.model.promptByteLimit) ?? selected.vocabulary
         let reviewer = audioReviewer(selected)
         let target = insertion.recordingTarget(includeApplication: reviewer != nil)
         let live = LiveSpeechSession(capture: audio, ownsRecognizer: false,
@@ -204,9 +238,10 @@ import SpeechInput
             guard let self, session === next else { return }
             if !Task.isCancelled, let provider = await recognizer(for: selected) {
                 next.start(recognizer: provider,
-                           options: .init(language: selected.language, context: selected.vocabulary))
+                           options: .init(language: selected.language, context: vocabulary))
             }
             startup = nil
+            updateVocabularyActivity()
             onChange?()
         }
         onChange?()
@@ -297,7 +332,13 @@ import SpeechInput
             default: break
             }
         }
+        updateVocabularyActivity()
         onChange?()
+    }
+
+    private func updateVocabularyActivity() {
+        let reviewing = if case .working? = state?.correction { true } else { false }
+        vocabularyLearning?.setForegroundActive(!canStart || reviewing || enginePreparation != nil)
     }
 
     private func insertAutomatically(_ state: DictationState, target: CapturedTarget) {
@@ -319,10 +360,12 @@ import SpeechInput
     }
 
     private func insert(_ text: String, at target: CaretInsertion.Destination, automatically: Bool = false) {
+        let baseline = vocabularySampling?.beforeInsertion(insertion.learningField(at: target))
         do {
             try insertion.insert(text, at: target, automatically: automatically)
             didSendInsertion = true
             notice = Self.insertionSentNotice
+            vocabularySampling?.didInsert(text, baseline: baseline)
         } catch { notice = error.localizedDescription }
     }
 }

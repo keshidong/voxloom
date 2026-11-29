@@ -37,6 +37,13 @@ struct DocumentInsertionFocus {
     var applicationInfo: (pid_t) -> DictationApplication? = { _ in nil }
     var readApplicationContext: (pid_t) async -> String = { _ in "" }
 
+    var captureLearningField: (pid_t) -> VocabularyFieldAccess? = { _ in nil }
+
+    func learningField(at destination: Destination) -> VocabularyFieldAccess? {
+        guard canPost(), foregroundTarget() == destination.pid, destination.stillFocused?() != false else { return nil }
+        return captureLearningField(destination.pid)
+    }
+
     func destination(requireFocusedInput: Bool = false) throws -> Destination {
         try destination(for: foregroundTarget(), requireFocusedInput: requireFocusedInput)
     }

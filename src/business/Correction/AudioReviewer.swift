@@ -1,3 +1,4 @@
+import Foundation
 import SpeechFoundation
 
 public struct DictationApplication: Sendable, Equatable {
@@ -32,10 +33,13 @@ public struct AudioReviewRequest: Sendable, Equatable {
 
 /// Verifies one final ASR transcript against its audio. Cancellation throws CancellationError.
 public protocol AudioReviewing: Sendable {
+    /// Keeps the review engine available while the identified recording is in progress.
+    func setRecordingActive(_ active: Bool, sessionID: UUID) async
     func prepare(application: DictationApplication?, context: String) async
     func review(_ request: AudioReviewRequest) async throws -> String
 }
 
 public extension AudioReviewing {
+    func setRecordingActive(_ active: Bool, sessionID: UUID) async {}
     func prepare(application: DictationApplication?, context: String) async {}
 }
