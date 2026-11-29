@@ -53,10 +53,24 @@ struct LocalModels {
                        onApplicationContextSubmitted: (@Sendable (String) async -> Void)? = nil) -> (any AudioReviewing)? {
         guard settings.correctionModel == .omni, let group = settings.correctionModel.downloadGroup,
               supportsOmni, downloads?.isInstalled(group) == true else { return nil }
+        let resources = omniResources(group: group)
         return QwenOmniAudioReviewer(configuration: .init(executable: file("llama-mtmd-cli"),
-            model: weightFile("Qwen3-Omni-30B-A3B-Instruct-Q4_K_M.gguf", group: group),
-            projector: weightFile("mmproj-Qwen3-Omni-30B-A3B-Instruct-Q8_0.gguf", group: group), useGPU: settings.usesGPU),
+            model: resources.weights, projector: resources.projector, useGPU: settings.usesGPU),
             server: omniServer, appContextLog: omniAppContextLog, onApplicationContextSubmitted: onApplicationContextSubmitted)
+    }
+
+    func vocabularyExtractor(for settings: DictationSettings) -> DictationVocabularyMemory.Extract? {
+        guard settings.learnsVocabulary, let group = settings.omniDownloadGroup,
+              let omniServer, downloads?.isInstalled(group) == true else { return nil }
+        let resources = omniResources(group: group)
+        let extractor = QwenOmniVocabularyExtractor(server: omniServer, weights: resources.weights,
+                                                     projector: resources.projector, useGPU: settings.usesGPU)
+        return extractor.extractWhenIdle
+    }
+
+    private func omniResources(group: String) -> (weights: URL, projector: URL) {
+        (weightFile("Qwen3-Omni-30B-A3B-Instruct-Q4_K_M.gguf", group: group),
+         weightFile("mmproj-Qwen3-Omni-30B-A3B-Instruct-Q8_0.gguf", group: group))
     }
 
     private var omniAppContextLog: URL? {

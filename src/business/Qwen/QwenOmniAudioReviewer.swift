@@ -73,6 +73,11 @@ public actor QwenOmniAudioReviewer: AudioReviewing {
         self.onApplicationContextSubmitted = onApplicationContextSubmitted
     }
 
+    public func setRecordingActive(_ active: Bool, sessionID: UUID) async {
+        guard configuration.useGPU else { return }
+        await server?.setRecordingActive(active, sessionID: sessionID)
+    }
+
     public func prepare(application: DictationApplication?, context: String) async {
         guard let server, configuration.useGPU, !Task.isCancelled,
               (try? validateConfiguration()) != nil,

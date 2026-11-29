@@ -5,6 +5,34 @@ import Testing
 @testable import SpeechInput
 
 @MainActor struct DictationSessionTests {
+    enum RecordingEnd: CaseIterable { case release, cancel, shutdown }
+
+    @Test(arguments: RecordingEnd.allCases)
+    func releasesAudioReviewActivityWhenRecordingEndsWithoutSpeech(end: RecordingEnd) async throws {
+        let capture = DraftCapture()
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        let reviewer = DraftAudioReviewer(gate: gate.stream)
+        let session = DictationSession(live: LiveSpeechSession(capture: capture), audioReviewer: reviewer)
+        session.start(recognizer: DraftRecognizer())
+        try await waitUntil { capture.sink != nil }
+
+        switch end {
+        case .release:
+            session.stop()
+            try await waitUntil { session.state.live.phase == .idle }
+        case .cancel:
+            session.cancel()
+            try await waitUntil { session.state.live.phase == .idle }
+        case .shutdown:
+            break
+        }
+
+        await session.shutdown()
+        #expect(await reviewer.recordingActivity == [true, false])
+        #expect(await reviewer.requests.isEmpty)
+    }
+
     @Test func cancellingAudioReviewKeepsTheASRDraftAndIgnoresTheResult() async throws {
         let capture = DraftCapture()
         let gate = AsyncStream<Void>.makeStream()
@@ -373,11 +401,16 @@ private actor DraftAudioReviewer: AudioReviewing {
     let failure: CorrectionError?
     let started: AsyncStream<AudioReviewRequest>.Continuation?
     var requests: [AudioReviewRequest] = []
+    var recordingActivity: [Bool] = []
 
     init(gate: AsyncStream<Void>, failure: CorrectionError? = nil, started: AsyncStream<AudioReviewRequest>.Continuation? = nil) {
         self.gate = gate
         self.failure = failure
         self.started = started
+    }
+
+    func setRecordingActive(_ active: Bool, sessionID: UUID) {
+        recordingActivity.append(active)
     }
 
     func review(_ request: AudioReviewRequest) async throws -> String {

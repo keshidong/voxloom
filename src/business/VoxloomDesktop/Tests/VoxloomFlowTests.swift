@@ -5,6 +5,26 @@ import Testing
 @testable import VoxloomDesktop
 
 @MainActor struct VoxloomFlowTests {
+    @Test func aLaterDictationUsesTheCachedLearnedTermWithManualHints() async throws {
+        let capture = FlowCapture()
+        let recognizer = ContextSinkRecognizer()
+        let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let learning = DictationVocabularyLearning(memory: DictationVocabularyMemory(file: file))
+        learning.configure(enabled: true, extract: { _ in [.init(heard: "负荷", preferred: "复核")] })
+        learning.enqueue(.init(inserted: "音频负荷用了六秒。", edited: "音频复核用了六秒。"), source: .draft)
+        try await reaches { learning.entries.count == 1 }
+        var settings = DictationSettings()
+        settings.learnsVocabulary = true
+        settings.vocabulary = "Voxloom"
+        let flow = VoxloomFlow(settings: settings, capture: { capture }, recognizer: { _ in recognizer },
+            insertion: .init(foregroundTarget: { 101 }, canPost: { false }, paste: { _, _ in false }), vocabularyLearning: learning)
+
+        try await recordShortClip(in: flow, capture: capture)
+        #expect(await recognizer.contexts.first == "Voxloom 复核")
+        await flow.shutdown()
+    }
+
     @Test(arguments: [true, false])
     func omniUsesTheOriginalTargetAppWhenFocusChangesDuringRecording(canIdentifyField: Bool) async throws {
         let capture = FlowCapture()

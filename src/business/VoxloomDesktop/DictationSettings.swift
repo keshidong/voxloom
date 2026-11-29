@@ -42,6 +42,9 @@ struct DictationSettings: Equatable {
     var usesGPU = true
     var usesVoiceIsolation = false
     var vocabulary = ""
+    var learnsVocabulary = false
+    var omniDownloadGroup: String? { learnsVocabulary ? DictationCorrectionModel.omni.downloadGroup : correctionModel.downloadGroup }
+
 
     init() {}
 
@@ -54,6 +57,7 @@ struct DictationSettings: Equatable {
         usesGPU = saved?["gpu"] as? Bool ?? true
         usesVoiceIsolation = saved?["voiceIsolation"] as? Bool ?? usesVoiceIsolation
         vocabulary = saved?["vocabulary"] as? String ?? ""
+        learnsVocabulary = saved?["learnsVocabulary"] as? Bool ?? false
     }
 
     func save(to defaults: UserDefaults) {
@@ -61,7 +65,7 @@ struct DictationSettings: Equatable {
             "model": model.rawValue, "trigger": trigger.stored, "language": language.rawValue,
             "correctionModel": correctionModel.rawValue,
             "gpu": usesGPU, "vocabulary": vocabulary,
-            "voiceIsolation": usesVoiceIsolation
+            "voiceIsolation": usesVoiceIsolation, "learnsVocabulary": learnsVocabulary
         ], forKey: Self.key)
     }
 

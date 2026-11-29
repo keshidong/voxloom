@@ -1,8 +1,10 @@
 import Foundation
 import SpeechFoundation
 
-/// Owns one local model process for an app and releases it after idle dictation.
+/// Owns one local review process and releases it after idle dictation.
 public actor QwenOmniServer {
+    @usableFromInline static let defaultIdleTimeout: Duration = .seconds(30)
+
     struct Model: Equatable, Sendable {
         let weights: URL
         let projector: URL
@@ -19,24 +21,35 @@ public actor QwenOmniServer {
 
     private let executable: URL
     private let idleTimeout: Duration
+    private let sleepUntilIdle: @Sendable (Duration) async throws -> Void
     private var running: Running?
     private var preparation: Task<Void, Never>?
     private var idle: Task<Void, Never>?
     private var unloading: Task<Void, Never>?
     private var busy = false
+    private var activeRecordings: Set<UUID> = []
+    private var background: (id: UUID, task: Task<Data, any Error>)?
 
-    public init(executable: URL, idleTimeout: Duration = .seconds(30)) {
+    public init(executable: URL, idleTimeout: Duration = QwenOmniServer.defaultIdleTimeout) {
+        self.init(executable: executable, idleTimeout: idleTimeout, sleepUntilIdle: { try await Task.sleep(for: $0) })
+    }
+
+    init(executable: URL, idleTimeout: Duration = QwenOmniServer.defaultIdleTimeout,
+         sleepUntilIdle: @escaping @Sendable (Duration) async throws -> Void) {
         self.executable = executable
         self.idleTimeout = idleTimeout
+        self.sleepUntilIdle = sleepUntilIdle
     }
 
     deinit {
         preparation?.cancel()
         idle?.cancel()
+        background?.task.cancel()
         try? running?.lifetime.close()
     }
 
     func prepare(_ request: Data, model: Model) async {
+        await stopBackground()
         guard !Task.isCancelled, !busy, preparation == nil else { return }
         let task = Task { [weak self] in
             _ = try? await self?.exchange(request, model: model, timeout: .seconds(15))
@@ -47,29 +60,57 @@ public actor QwenOmniServer {
     }
 
     func respond(to request: Data, model: Model, timeout: Duration) async throws -> Data {
+        await stopBackground()
         await preparation?.value
         return try await exchange(request, model: model, timeout: timeout)
     }
 
+    func respondWhenIdle(to request: Data, model: Model, timeout: Duration) async throws -> Data {
+        try Task.checkCancellation()
+        guard activeRecordings.isEmpty, preparation == nil, background == nil, !busy else { throw CorrectionError.busy }
+        let id = UUID()
+        let task = Task(priority: .background) {
+            try await exchange(request, model: model, timeout: timeout)
+        }
+        background = (id, task)
+        defer { if background?.id == id { background = nil } }
+        return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+    }
+
+    func setRecordingActive(_ active: Bool, sessionID: UUID) async {
+        if active {
+            activeRecordings.insert(sessionID)
+            cancelIdleRelease()
+            await stopBackground()
+        } else if activeRecordings.remove(sessionID) != nil {
+            scheduleIdleRelease()
+        }
+    }
+
     public func shutdown() async {
-        idle?.cancel()
-        idle = nil
+        await stopBackground()
+        cancelIdleRelease()
         preparation?.cancel()
         await preparation?.value
-        idle?.cancel()
-        idle = nil
+        cancelIdleRelease()
         await unload()
+    }
+
+    private func stopBackground() async {
+        guard let background else { return }
+        background.task.cancel()
+        _ = await background.task.result
+        if self.background?.id == background.id { self.background = nil }
     }
 
     private func exchange(_ request: Data, model: Model, timeout: Duration) async throws -> Data {
         try Task.checkCancellation()
         guard !busy else { throw CorrectionError.busy }
         busy = true
-        idle?.cancel()
-        idle = nil
+        cancelIdleRelease()
         defer {
             busy = false
-            if running != nil { scheduleIdleRelease() }
+            scheduleIdleRelease()
         }
         do {
             let server = try await readyServer(for: model)
@@ -161,16 +202,24 @@ public actor QwenOmniServer {
             .run(executable: URL(fileURLWithPath: "/usr/bin/curl"), arguments: arguments)
     }
 
+    private func cancelIdleRelease() {
+        idle?.cancel()
+        idle = nil
+    }
+
     private func scheduleIdleRelease() {
+        guard running != nil, !busy, activeRecordings.isEmpty else { return }
+        cancelIdleRelease()
         let timeout = idleTimeout
+        let sleep = sleepUntilIdle
         idle = Task { [weak self] in
-            do { try await Task.sleep(for: timeout) } catch { return }
+            do { try await sleep(timeout) } catch { return }
             await self?.releaseIfIdle()
         }
     }
 
     private func releaseIfIdle() async {
-        guard !Task.isCancelled, !busy else { return }
+        guard !Task.isCancelled, !busy, activeRecordings.isEmpty else { return }
         idle = nil
         await unload()
     }
