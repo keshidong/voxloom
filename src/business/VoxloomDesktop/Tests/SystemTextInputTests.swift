@@ -126,6 +126,48 @@ struct SystemTextInputTests {
     }
 
     @Test(arguments: [false, true])
+    func aRichTextEditorCanExposeOnlyItsEditingCapability(reportsEditable: Bool) throws {
+        let tree = TextInputFocusFixture()
+        let editor = tree.element(role: kAXGroupRole,
+                                  writable: reportsEditable ? [] : [kAXSelectedTextAttribute])
+        if reportsEditable { tree.set(kAXIsEditableAttribute, on: editor, to: kCFBooleanTrue) }
+        tree.set(kAXFocusedUIElementAttribute, on: tree.app, to: editor)
+        let stillFocused = try #require(tree.input.captureFocus(in: tree.app))
+        #expect(stillFocused())
+        tree.set(kAXFocusedUIElementAttribute, on: tree.app, to: tree.element(role: kAXTextAreaRole))
+        #expect(!stillFocused())
+    }
+
+    @Test(arguments: ["AXWebArea", kAXLayoutAreaRole])
+    func aDocumentWithoutTextAttributesCanBeUsedWhileItsFocusAndInputStayUnchanged(role: String) throws {
+        let tree = TextInputFocusFixture()
+        let window = tree.element(role: kAXWindowRole)
+        let canvas = tree.element(role: role)
+        let otherCanvas = tree.element(role: role)
+        tree.set(kAXFocusedWindowAttribute, on: tree.app, to: window)
+        tree.set(kAXFocusedUIElementAttribute, on: window, to: canvas)
+        var activity: [UInt32] = [0]
+        var input = tree.input
+        input.inputActivity = { activity }
+
+        let target = try #require(input.captureDocumentFocus(in: tree.app))
+        #expect(target.sameTarget())
+        #expect(target.unchangedInput())
+        tree.set(kAXFocusedUIElementAttribute, on: window, to: otherCanvas)
+        #expect(!target.sameTarget())
+        tree.set(kAXFocusedUIElementAttribute, on: window, to: canvas)
+        activity = [1]
+        #expect(target.sameTarget())
+        #expect(!target.unchangedInput())
+
+        tree.set(kAXFocusedUIElementAttribute, on: tree.app, to: canvas)
+        tree.set(kAXFocusedWindowAttribute, on: tree.app, to: tree.element(role: kAXWindowRole))
+        #expect(!target.sameTarget())
+        tree.set(kAXIsEditableAttribute, on: canvas, to: kCFBooleanFalse)
+        #expect(input.captureDocumentFocus(in: tree.app) == nil)
+    }
+
+    @Test(arguments: [false, true])
     func aFocusedWindowCanReportTheRealTextInput(appReportsWindowAsFocus: Bool) throws {
         let tree = TextInputFocusFixture()
         let window = tree.element(role: kAXWindowRole)

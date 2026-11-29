@@ -68,6 +68,8 @@ import RxSwift
     private var selectingTrigger = false
     private var hold: Hold?
     var isGlobal: Bool { global != nil }
+    var onUnclaimedKeyDown: (() -> Void)?
+    var onConfirmDraftWithReturn: (() -> Bool)?
 
     init(input: DictationKeyInput, isTrusted: @escaping () -> Bool,
          filterGlobal: @escaping FilterGlobal = { _, _ in nil },
@@ -165,6 +167,10 @@ import RxSwift
                 if consumedKeys.contains(event.keyCode) { return true }
             } else {
                 consumedKeys.remove(event.keyCode)
+                if hold == nil, Self.isPlainReturn(event), onConfirmDraftWithReturn?() == true {
+                    consumedKeys.insert(event.keyCode)
+                    return true
+                }
                 if !trigger.isModifierOnly, event.keyCode == trigger.keyCode, trigger.permits(event.modifierFlags) {
                     consumedKeys.insert(event.keyCode)
                     beginHold(.key(event.keyCode), at: event.timestamp)
@@ -182,6 +188,12 @@ import RxSwift
         return false
     }
 
+    private static func isPlainReturn(_ event: NSEvent) -> Bool {
+        let key = Int(event.keyCode)
+        return (key == kVK_Return || key == kVK_ANSI_KeypadEnter) &&
+            event.modifierFlags.isDisjoint(with: [.shift, .control, .option, .command])
+    }
+
     private func recordingShortcut(for keyCode: UInt16) -> DictationKeyInput.RecordingShortcut? {
         switch Int(keyCode) {
         case kVK_ANSI_E: .edit
@@ -196,6 +208,7 @@ import RxSwift
         case .flagsChanged: modifierChanged(event)
         case .keyDown:
             cancelHold()
+            onUnclaimedKeyDown?()
         default: break
         }
     }

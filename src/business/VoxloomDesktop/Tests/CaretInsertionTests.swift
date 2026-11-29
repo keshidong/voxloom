@@ -66,4 +66,43 @@ import Testing
         #expect(throws: InsertionError.targetChanged) { try insertion.insert("保留草稿", at: target) }
         #expect(pasted == ["接着输入第二句"])
     }
+
+    @Test func documentActivityBlocksAutomaticPasteButAllowsExplicitConfirmationInTheSameDocument() throws {
+        var sameDocument = true
+        var untouched = true
+        var delivered: [String] = []
+        let insertion = CaretInsertion(foregroundTarget: { 101 }, canPost: { true },
+            paste: { text, _ in delivered.append(text); return true }, captureDocumentFocus: { _ in
+                DocumentInsertionFocus(sameTarget: { sameDocument }, unchangedInput: { untouched })
+            })
+        let target = try insertion.destination(requireFocusedInput: true)
+        try insertion.insert("自动插入", at: target, automatically: true)
+        untouched = false
+        #expect(throws: InsertionError.targetChanged) { try insertion.insert("保留自动草稿", at: target, automatically: true) }
+        try insertion.insert("手动确认", at: target)
+        sameDocument = false
+        #expect(throws: InsertionError.targetChanged) { try insertion.insert("保留手动草稿", at: target) }
+        #expect(delivered == ["自动插入", "手动确认"])
+    }
+
+    @Test func savedDraftReturnRequiresTheOriginalWindowAndNoPointerChanges() throws {
+        var foreground: pid_t = 101
+        var sameWindow = true
+        var pointer: [UInt32] = [0]
+        var delivered: [pid_t] = []
+        let insertion = CaretInsertion(foregroundTarget: { foreground }, canPost: { true },
+            paste: { _, app in delivered.append(app); return true }, captureWindowFocus: { _ in { sameWindow } },
+            pointerActivity: { pointer })
+        let target = try #require(insertion.recordingTarget(includeApplication: false).returnTarget)
+        try insertion.insert("原窗口的草稿", at: target)
+        sameWindow = false
+        #expect(throws: InsertionError.targetChanged) { try insertion.insert("切换窗口", at: target) }
+        sameWindow = true
+        foreground = 102
+        #expect(throws: InsertionError.targetChanged) { try insertion.insert("切换应用", at: target) }
+        foreground = 101
+        pointer = [1]
+        #expect(throws: InsertionError.targetChanged) { try insertion.insert("新光标", at: target) }
+        #expect(delivered == [101])
+    }
 }

@@ -74,26 +74,51 @@ import Testing
         #expect(panel.frame.origin == dragged)
     }
 
-    @Test func theVoiceBarRevealsAndCollapsesTheDraftOnDemand() throws {
+    @Test func theDraftLineContainsItsOwnInsertAndDisclosureControls() async throws {
         _ = NSApplication.shared
         let overlay = VoxloomOverlay()
-        overlay.panel.orderFrontRegardless()
+        let flow = VoxloomFlow(settings: .init(), capture: { FlowCapture() },
+            recognizer: { _ in WaitingRecognizer(finalization: AsyncStream { $0.finish() }) },
+            insertion: .init(foregroundTarget: { nil }, canPost: { false }, paste: { _, _ in false }))
+        overlay.show()
         defer { overlay.panel.orderOut(nil) }
         let collapsed = overlay.panel.frame
         let barWindowNumber = overlay.panel.windowNumber
+        let editorWindow = try #require(overlay.editor.window)
+        let editorContent = try #require(editorWindow.contentView)
         #expect(collapsed.height <= 64)
+        #expect(!editorWindow.isVisible)
         #expect(overlay.editor.isHiddenOrHasHiddenAncestor)
 
         let content = try #require(overlay.panel.contentView)
-        let draft = try #require(findButton(in: content, labeled: "展开草稿"))
+        #expect(findButton(in: content, labeled: "展开草稿") == nil)
+        #expect(findButton(in: content, labeled: "收起草稿") == nil)
+        #expect(findButton(in: content, labeled: "插入") == nil)
         let settings = try #require(findButton(in: content, labeled: "设置"))
         content.layoutSubtreeIfNeeded()
         let settingsFrame = overlay.panel.convertToScreen(settings.convert(settings.bounds, to: nil))
-        #expect(draft.title == "展开")
+
+        flow.handle(.start)
+        try await reaches { flow.state?.live.phase == .recording }
+        flow.edit("第一行\n第二行", basedOn: "")
+        overlay.render(flow, availability: .init(canInsert: true))
+        editorContent.layoutSubtreeIfNeeded()
+        let preview = try #require(livePreview(in: editorContent))
+        let draft = try #require(findButton(in: editorContent, labeled: "展开草稿"))
+        let insert = try #require(findButton(in: editorContent, labeled: "插入"))
+        #expect(preview.stringValue == "第一行 第二行")
+        #expect(preview.maximumNumberOfLines == 1)
+        #expect(draft.title.isEmpty && draft.image != nil)
+        #expect(!draft.isHiddenOrHasHiddenAncestor)
+        #expect(!insert.isHiddenOrHasHiddenAncestor)
+        #expect(insert.convert(insert.bounds, to: editorContent).minX >= preview.convert(preview.bounds, to: editorContent).maxX)
+        #expect(draft.convert(draft.bounds, to: editorContent).minX >= insert.convert(insert.bounds, to: editorContent).maxX)
+        let lineHeight = editorWindow.frame.height
+
         draft.performClick(nil)
-        content.layoutSubtreeIfNeeded()
-        let editorWindow = try #require(overlay.editor.window)
+        editorContent.layoutSubtreeIfNeeded()
         #expect(editorWindow.isVisible)
+        #expect(editorWindow.frame.height > lineHeight)
         #expect(editorWindow.frame.minY == collapsed.maxY)
         #expect(editorWindow.frame.width == collapsed.width)
         #expect(overlay.panel.frame == collapsed)
@@ -101,7 +126,8 @@ import Testing
         #expect(overlay.panel.convertToScreen(settings.convert(settings.bounds, to: nil)) == settingsFrame)
         #expect(!overlay.editor.isHiddenOrHasHiddenAncestor)
         #expect(findButton(in: content, labeled: "试用示例") == nil)
-        let editorContent = try #require(editorWindow.contentView)
+        #expect(livePreview(in: editorContent) == nil)
+        #expect(!insert.isHiddenOrHasHiddenAncestor)
         #expect(findButton(in: editorContent, labeled: "试用示例") == nil)
         #expect(!overlay.panel.hasShadow)
         #expect(!editorWindow.hasShadow)
@@ -113,16 +139,17 @@ import Testing
         #expect(try pixel(in: content, x: 100, y: content.bounds.maxY - 1) == background)
         #expect(try pixel(in: editorContent, x: 100, y: 0) == background)
 
-        let collapse = try #require(findButton(in: content, labeled: "收起草稿"))
-        #expect(collapse.title == "收起")
+        let collapse = try #require(findButton(in: editorContent, labeled: "收起草稿"))
+        #expect(collapse.title.isEmpty && collapse.image != nil)
         collapse.performClick(nil)
-        #expect(draft.title == "展开")
+        #expect(draft.accessibilityLabel() == "展开草稿")
         #expect(overlay.panel.frame == collapsed)
         #expect(overlay.panel.windowNumber == barWindowNumber)
-        #expect(overlay.panel.isVisible)
-        #expect(overlay.panel.hasShadow)
-        #expect(!editorWindow.isVisible)
+        #expect(editorWindow.isVisible)
+        #expect(editorWindow.frame.height == lineHeight)
+        #expect(livePreview(in: editorContent)?.stringValue == "第一行 第二行")
         #expect(overlay.editor.isHiddenOrHasHiddenAncestor)
+        await flow.shutdown()
     }
 
     @Test func showingALongDraftDoesNotMoveTheVoiceBarInwardFromTheScreenEdge() async throws {
@@ -151,13 +178,13 @@ import Testing
         let field = try #require(livePreview(in: textContent))
         #expect(field.frame.width <= restingFrame.width)
 
-        try #require(findButton(in: content, labeled: "展开草稿")).performClick(nil)
+        try #require(findButton(in: textContent, labeled: "展开草稿")).performClick(nil)
         content.layoutSubtreeIfNeeded()
         let editorWindow = try #require(overlay.editor.window)
         #expect(bounds.contains(editorWindow.frame))
         #expect(overlay.panel.frame == restingFrame)
         #expect(overlay.editor.string == longText)
-        try #require(findButton(in: content, labeled: "收起草稿")).performClick(nil)
+        try #require(findButton(in: textContent, labeled: "收起草稿")).performClick(nil)
         content.layoutSubtreeIfNeeded()
         #expect(overlay.panel.frame.minX == restingFrame.minX)
         #expect(overlay.panel.frame.width == restingFrame.width)
@@ -209,10 +236,8 @@ import Testing
     @Test func enterSubmitsTheDraftAndShiftEnterKeepsEditing() throws {
         _ = NSApplication.shared
         let overlay = VoxloomOverlay()
-        overlay.show()
+        overlay.showDraftEditor()
         defer { overlay.panel.orderOut(nil) }
-        let content = try #require(overlay.panel.contentView)
-        try #require(findButton(in: content, labeled: "展开草稿")).performClick(nil)
         let editor = overlay.editor
         editor.isEditable = true
         editor.string = "第一行"
@@ -297,9 +322,9 @@ import Testing
         #expect(findVisible(NSProgressIndicator.self, in: content) == nil)
         #expect(overlay.editor.isHiddenOrHasHiddenAncestor)
         #expect(livePreview(in: textContent)?.stringValue == flow.state?.text)
-        try #require(findButton(in: content, labeled: "展开草稿")).performClick(nil)
+        try #require(findButton(in: textContent, labeled: "展开草稿")).performClick(nil)
         #expect(livePreview(in: textContent) == nil)
-        try #require(findButton(in: content, labeled: "收起草稿")).performClick(nil)
+        try #require(findButton(in: textContent, labeled: "收起草稿")).performClick(nil)
         #expect(livePreview(in: textContent)?.stringValue == flow.state?.text)
         canPost = true
         flow.handle(.confirm)
