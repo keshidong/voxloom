@@ -35,11 +35,11 @@ Voxloom uses ad hoc signing and has no Apple notarization. If Accessibility stop
 
 | Action | Controls |
 | --- | --- |
-| Insert directly | Place the cursor in the target field, hold **Fn** to speak, then release. Voxloom requests a paste once it verifies that the original field is still focused. |
-| Edit before inserting | Press **E** while holding **Fn**. Release to open the draft, then press **Enter** to insert or **Shift+Enter** for a new line. |
+| Insert directly | Place the cursor at the insertion point, hold **Fn** to speak, then release. Voxloom requests a paste once it verifies that the original field or document canvas is still focused. |
+| Edit before inserting | Press **E** while holding **Fn**. Release to open the draft. In the draft window, press **Enter** to insert or **Shift+Enter** for a new line. |
 | Cancel the recording | Press **Esc** while holding **Fn**. |
 
-You can also hold the waveform button on the floating bar. If Voxloom cannot verify the target, it keeps the transcript in the draft for editing, copying, or manual insertion. Each recording can last up to 60 seconds. The push-to-talk shortcut is configurable in Settings.
+You can also hold the waveform button on the floating bar. If Voxloom cannot verify the target, it keeps the transcript in the draft for editing, copying, or manual insertion. When the draft is collapsed, press **Enter** at the original insertion point if you have not used the keyboard or pointer since dictating. Each recording can last up to 60 seconds. The push-to-talk shortcut is configurable in Settings.
 
 ## Models and privacy
 

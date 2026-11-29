@@ -186,6 +186,47 @@ import Testing
         await flow.shutdown()
     }
 
+    @Test func aDraftCanBeInsertedOnExplicitConfirmationWithoutAnAccessibleTextField() async throws {
+        let capture = FlowCapture()
+        var posted: [String] = []
+        let flow = VoxloomFlow(settings: .init(), capture: { capture }, recognizer: { _ in FlowRecognizer() },
+            insertion: .init(foregroundTarget: { 101 }, canPost: { true },
+                paste: { text, _ in posted.append(text); return true }))
+        flow.handle(.start)
+        try await reaches { capture.receive != nil }
+        try #require(flow.requestRecordingEdit())
+        capture.receive?([3000, -3000])
+        try await reaches { flow.state?.live.samples.count == 2 }
+        flow.handle(.stop)
+        try await reaches { flow.canStart }
+        #expect(posted.isEmpty)
+
+        flow.handle(.confirm)
+        #expect(posted == ["语音草稿"])
+        await flow.shutdown()
+    }
+
+    @Test func discardingTheReturnTargetKeepsTheDraftAvailableForTheInsertButton() async throws {
+        let capture = FlowCapture()
+        var posted: [String] = []
+        let flow = VoxloomFlow(settings: .init(), capture: { capture }, recognizer: { _ in FlowRecognizer() },
+            insertion: .init(foregroundTarget: { 101 }, canPost: { true }, paste: { text, _ in
+                posted.append(text)
+                return true
+            }, captureWindowFocus: { _ in { true } }))
+        try await recordShortClip(in: flow, capture: capture)
+        #expect(flow.canInsert)
+        #expect(posted.isEmpty)
+        flow.discardReturnTarget()
+
+        #expect(!flow.confirmSavedDraftWithReturn())
+        #expect(posted.isEmpty)
+        #expect(flow.state?.text == "语音草稿")
+        flow.handle(.confirm)
+        #expect(posted == ["语音草稿"])
+        await flow.shutdown()
+    }
+
     @Test func cancellingAutomaticInsertionWhileCorrectingKeepsTheDraftEditable() async throws {
         let capture = FlowCapture()
         let finish = AsyncStream<Void>.makeStream()
