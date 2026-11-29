@@ -214,6 +214,8 @@ enum VoiceBarSetup {
         footer.alignment = .centerY
         footer.distribution = .fill
         footer.spacing = 6
+        // Leave room for the rounded insert button's alignment insets.
+        footer.setCustomSpacing(12, after: preview)
         paper.translatesAutoresizingMaskIntoConstraints = false
         footer.translatesAutoresizingMaskIntoConstraints = false
         textSurface.addSubview(paper)
