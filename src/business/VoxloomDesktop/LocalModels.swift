@@ -44,7 +44,7 @@ struct LocalModels {
               supportsOmni, downloads?.isInstalled(group) == true else { return nil }
         let resources = omniResources(group: group)
         return QwenOmniAudioReviewer(configuration: .init(executable: file("llama-mtmd-cli"),
-            model: resources.weights, projector: resources.projector, useGPU: settings.usesGPU),
+            model: resources.weights, projector: resources.projector),
             server: omniServer, appContextLog: omniAppContextLog, onApplicationContextSubmitted: onApplicationContextSubmitted)
     }
 
@@ -53,7 +53,7 @@ struct LocalModels {
               let omniServer, downloads?.isInstalled(group) == true else { return nil }
         let resources = omniResources(group: group)
         let extractor = QwenOmniVocabularyExtractor(server: omniServer, weights: resources.weights,
-                                                     projector: resources.projector, useGPU: settings.usesGPU)
+                                                     projector: resources.projector)
         return extractor.extractWhenIdle
     }
 

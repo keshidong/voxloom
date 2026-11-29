@@ -51,7 +51,6 @@ import SpeechInput
 }
 
 enum VoiceBarSetup {
-    case accessibility
     case microphone(MicrophoneCapture.Authorization)
     case requestingMicrophone
     case model(ModelDownloadStatus)
@@ -67,7 +66,6 @@ enum VoiceBarSetup {
     let holdToTalk = HoldToTalkButton()
     let settings = NSButton(title: "设置", target: nil, action: nil)
     let enableAccessibility = NSButton(title: "启用辅助功能", target: nil, action: nil)
-    let deferAccessibility = NSButton(title: "稍后", target: nil, action: nil)
     let enableMicrophone = NSButton(title: "授权麦克风", target: nil, action: nil)
     let retryModelDownload = NSButton(title: "重试下载", target: nil, action: nil)
     let downloadProgress = NSProgressIndicator()
@@ -139,8 +137,6 @@ enum VoiceBarSetup {
         settings.setAccessibilityLabel("设置")
         enableAccessibility.bezelStyle = .rounded
         enableAccessibility.contentTintColor = .systemMint
-        deferAccessibility.bezelStyle = .rounded
-        deferAccessibility.isHidden = true
         enableMicrophone.bezelStyle = .rounded
         enableMicrophone.contentTintColor = .systemMint
         enableMicrophone.isHidden = true
@@ -184,7 +180,7 @@ enum VoiceBarSetup {
             ])
         }
         let bar = NSStackView(views: [holdToTalk, status, meter, progress, downloadProgress, NSView(),
-                                     enableMicrophone, retryModelDownload, enableAccessibility, deferAccessibility,
+                                     enableMicrophone, retryModelDownload, enableAccessibility,
                                      settings, close])
         bar.alignment = .centerY
         bar.spacing = 8
@@ -390,9 +386,11 @@ enum VoiceBarSetup {
         }
         editor.isEditable = current?.phase == .editing
         placeholder.isHidden = available
-        let introducingAccessibility = if case .accessibility? = setup { true } else { false }
-        enableAccessibility.isHidden = availability.canInsert || phase != .idle || (setup != nil && !introducingAccessibility)
-        deferAccessibility.isHidden = !introducingAccessibility
+        let offersAccessibility = switch setup {
+        case nil, .microphone(.notDetermined): true
+        default: false
+        }
+        enableAccessibility.isHidden = availability.canInsert || phase != .idle || !offersAccessibility
         let key = flow.settings.trigger.name
         let level = min(1, (current?.live.level ?? 0) * 5)
         meter.isHidden = phase != .recording
@@ -436,7 +434,6 @@ enum VoiceBarSetup {
         downloadProgress.isHidden = true
         downloadProgress.stopAnimation(nil)
         switch setup {
-        case .accessibility: return "全局快捷键"
         case .microphone(.notDetermined):
             enableMicrophone.title = "授权麦克风"
             enableMicrophone.isHidden = false

@@ -21,6 +21,36 @@ import Testing
         #expect(window.correction.titleOfSelectedItem == selected.title)
     }
 
+    @Test func aCompactSettingsWindowKeepsTheShortcutAndPermissionWithinReach() throws {
+        _ = NSApplication.shared
+        var values = DictationSettings()
+        values.correctionModel = .omni
+        values.learnsVocabulary = true
+        let settings = SettingsWindow(settings: values, hasModelDownloads: true, supportsOmni: true)
+        let window = try #require(settings.window)
+        let content = try #require(window.contentView)
+        window.setContentSize(NSSize(width: 560, height: 450))
+        content.layoutSubtreeIfNeeded()
+
+        let shortcut = try #require(findButton(labeled: "更改按住说话键", in: content))
+        let sample = try #require(findButton(labeled: "录制轻声样本", in: content))
+        let scroll = try #require(settings.correction.enclosingScrollView)
+        let document = try #require(scroll.documentView)
+        let clip = scroll.contentView
+        let shortcutFrame = shortcut.convert(shortcut.bounds, to: content)
+        let permissionFrame = settings.enableAccessibility.convert(settings.enableAccessibility.bounds, to: content)
+        #expect(content.bounds.contains(shortcutFrame))
+        #expect(content.bounds.contains(permissionFrame))
+        #expect(document.bounds.height > clip.bounds.height)
+        #expect(!clip.bounds.contains(sample.convert(sample.bounds, to: clip)))
+
+        clip.scroll(to: NSPoint(x: 0, y: document.bounds.maxY - clip.bounds.height))
+        scroll.reflectScrolledClipView(clip)
+        #expect(clip.bounds.contains(sample.convert(sample.bounds, to: clip)))
+        #expect(shortcut.convert(shortcut.bounds, to: content) == shortcutFrame)
+        #expect(settings.enableAccessibility.convert(settings.enableAccessibility.bounds, to: content) == permissionFrame)
+    }
+
     @Test(arguments: [false, true])
     func holdingTheVoiceBarButtonAndReleasingOutsideInsertsAtTheOriginalCaret(overlapsShortcut: Bool) async throws {
         _ = NSApplication.shared
@@ -92,7 +122,7 @@ import Testing
         await app.stop()
     }
 
-    @Test func theMouseButtonWorksWithMicrophoneOnlyAfterDeferringAccessibility() async throws {
+    @Test func theMouseButtonRequestsMicrophoneAndDictatesWithoutAccessibility() async throws {
         _ = NSApplication.shared
         let domain = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: domain))
@@ -115,17 +145,16 @@ import Testing
         app.connectViews()
         let panel = app.overlay.panel
         defer { panel.orderOut(nil) }
-        app.overlay.deferAccessibility.performClick(nil)
         let content = try #require(panel.contentView)
         let button = try #require(findButton(labeled: "按住说话", in: content))
         content.layoutSubtreeIfNeeded()
         let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
 
         button.mouseDown(with: try mouseEvent(.leftMouseDown, in: panel, at: point, time: 0))
-        clock.advanceTo(clock.clock.addingTimeInterval(0.2))
+        button.mouseUp(with: try mouseEvent(.leftMouseUp, in: panel, at: point, time: 0.05))
         let deadline = ContinuousClock.now.advanced(by: .seconds(2))
         while requests == 0 && ContinuousClock.now < deadline { await Task.yield() }
-        #expect(requests == 1)
+        try #require(requests == 1)
         #expect(capture.receive == nil)
         #expect(app.overlay.status.stringValue == "按住左侧声波说话")
         try #require(!button.isHighlighted)
@@ -198,8 +227,6 @@ import Testing
         #expect(panel.isVisible)
     }
 
-    private enum AccessibilityChoice { case enable, later }
-
     @Test func qwenVoiceActivityDownloadsSeparatelyFromTheInstalledRecognizer() async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -240,15 +267,8 @@ import Testing
         await app.stop()
     }
 
-    @Test func firstLaunchGuidesAccessibilityBeforeMicrophoneAndDownloadProgress() async throws {
-        try await verifyFirstLaunch(.enable)
-    }
-
-    @Test func skippingAccessibilityStillAllowsMicrophoneAndDownloadProgress() async throws {
-        try await verifyFirstLaunch(.later)
-    }
-
-    @Test func holdingFnRequestsFirstMicrophoneAuthorization() async throws {
+    @Test(arguments: [true, false])
+    func holdingFnRequestsFirstMicrophoneAuthorization(accessibilityGranted: Bool) async throws {
         _ = NSApplication.shared
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -258,34 +278,41 @@ import Testing
         let requested = AsyncStream<Void>.makeStream()
         let permissionResponse = AsyncStream<Void>.makeStream()
         var authorization = MicrophoneCapture.Authorization.notDetermined
-        var keys: DictationKeyInput?
         let app = VoxloomCoordinator(root: FileManager.default.temporaryDirectory, defaults: defaults,
-            recognizer: { _ in SampleRecognizer() }, capture: { capture }, activate: {},
-            permissions: .init(isTrusted: { true }, canPostEvents: { true },
+            recognizer: { _ in SampleRecognizer(text: "第一段") }, capture: { capture },
+            insertion: .init(foregroundTarget: { 101 }, canPost: { accessibilityGranted }, paste: { _, _ in false }),
+            activate: {},
+            permissions: .init(isTrusted: { accessibilityGranted }, canPostEvents: { accessibilityGranted },
                 microphoneAuthorization: { authorization }, requestMicrophone: {
                     requested.continuation.yield(())
                     var response = permissionResponse.stream.makeAsyncIterator()
                     _ = await response.next()
                     authorization = .authorized
                     return true
-                }), keyScheduler: clock, makeMonitor: { input in
-                    keys = input
-                    return DictationKeyMonitor(input: input, isTrusted: { false })
-                })
+                }), keyScheduler: clock, makeMonitor: { DictationKeyMonitor(input: $0, isTrusted: { false }) })
         app.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        app.showSettings()
+        let window = try #require(app.settingsWindow.window)
         defer {
             requested.continuation.finish()
             permissionResponse.continuation.finish()
+            window.orderOut(nil)
             app.overlay.panel.orderOut(nil)
         }
-        let key = try #require(keys)
+        func sendFn(down: Bool) throws {
+            let event = try #require(NSEvent.keyEvent(with: .flagsChanged, location: .zero,
+                modifierFlags: down ? .function : [], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false,
+                keyCode: UInt16(kVK_Function)))
+            NSApp.sendEvent(event)
+        }
         #expect(!app.overlay.enableMicrophone.isHiddenOrHasHiddenAncestor)
-        key.changed(down: true)
+        try sendFn(down: true)
         let promptsForMicrophone = app.overlay.status.stringValue == "等待麦克风授权"
         #expect(promptsForMicrophone)
         #expect(app.flow.canStart)
         #expect(capture.receive == nil)
-        key.changed(down: false)
+        try sendFn(down: false)
         if promptsForMicrophone {
             var requests = requested.stream.makeAsyncIterator()
             _ = await requests.next()
@@ -299,41 +326,27 @@ import Testing
             #expect(authorization == .authorized)
             #expect(app.flow.canStart)
             #expect(capture.receive == nil)
+            try sendFn(down: true)
+            while capture.receive == nil && ContinuousClock.now < deadline { await Task.yield() }
+            try #require(capture.receive != nil)
+            capture.receive?([3000, -3000])
+            while app.flow.state?.live.samples.count != 2 && ContinuousClock.now < deadline { await Task.yield() }
+            try sendFn(down: false)
+            while !app.flow.canStart && ContinuousClock.now < deadline { await Task.yield() }
+            #expect(app.flow.state?.text == "第一段")
         }
         await app.stop()
     }
 
-    @Test func anEarlierAcknowledgmentDoesNotBypassMissingAccessibilityOnLaunch() async throws {
-        _ = NSApplication.shared
-        let suite = UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        defaults.set(true, forKey: "onboarding.accessibilityAcknowledged")
-        let capture = FlowCapture()
-        var keys: DictationKeyInput?
-        let app = VoxloomCoordinator(root: FileManager.default.temporaryDirectory, defaults: defaults,
-            recognizer: { _ in SampleRecognizer() }, capture: { capture }, activate: {},
-            permissions: .init(isTrusted: { false }, canPostEvents: { false }, microphoneAuthorization: { .authorized }),
-            makeMonitor: { input in
-                keys = input
-                return DictationKeyMonitor(input: input, isTrusted: { false })
-            })
-        app.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
-        defer { app.overlay.panel.orderOut(nil) }
-        #expect(!app.overlay.enableAccessibility.isHiddenOrHasHiddenAncestor)
-        #expect(!app.overlay.deferAccessibility.isHiddenOrHasHiddenAncestor)
-        let key = try #require(keys)
-        key.changed(down: true)
-        #expect(app.flow.canStart)
-        #expect(capture.receive == nil)
-        key.changed(down: false)
-        app.overlay.deferAccessibility.performClick(nil)
-        key.changed(down: true)
-        #expect(!app.flow.canStart)
-        await app.stop()
+    @Test func firstLaunchCanAuthorizeAccessibilityBeforeTheMicrophone() async throws {
+        try await verifyFirstLaunch(authorizesAccessibility: true)
     }
 
-    private func verifyFirstLaunch(_ choice: AccessibilityChoice) async throws {
+    @Test func firstLaunchShowsMicrophoneAndDownloadProgressWithoutAccessibility() async throws {
+        try await verifyFirstLaunch(authorizesAccessibility: false)
+    }
+
+    private func verifyFirstLaunch(authorizesAccessibility: Bool) async throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
@@ -361,7 +374,9 @@ import Testing
         let capture = FlowCapture()
         let engine = PrewarmTestRecognizer()
         let app = VoxloomCoordinator(root: directory, defaults: defaults, recognizer: { _ in engine },
-            capture: { capture }, activate: {}, permissions: .init(isTrusted: { accessibilityGranted },
+            capture: { capture },
+            insertion: .init(foregroundTarget: { 101 }, canPost: { accessibilityGranted }, paste: { _, _ in false }),
+            activate: {}, permissions: .init(isTrusted: { accessibilityGranted },
                 canPostEvents: { accessibilityGranted }, requestAccessibility: { accessibilityRequests += 1 },
                 microphoneAuthorization: { microphone }, requestMicrophone: {
                     microphoneRequests += 1
@@ -398,23 +413,16 @@ import Testing
         #expect(await optionalStart.asrReady == nil)
         #expect(microphoneRequests == 0)
         #expect(!app.overlay.enableAccessibility.isHiddenOrHasHiddenAncestor)
-        #expect(app.overlay.enableMicrophone.isHiddenOrHasHiddenAncestor)
+        #expect(!app.overlay.enableMicrophone.isHiddenOrHasHiddenAncestor)
         #expect(app.overlay.downloadProgress.isHiddenOrHasHiddenAncestor)
-        switch choice {
-        case .enable:
+        if authorizesAccessibility {
             app.overlay.enableAccessibility.performClick(nil)
             #expect(accessibilityRequests == 1)
-            #expect(app.overlay.enableMicrophone.isHiddenOrHasHiddenAncestor)
             accessibilityGranted = true
-            app.applicationDidBecomeActive(Notification(name: NSApplication.didBecomeActiveNotification))
-        case .later:
-            let content = try #require(app.overlay.panel.contentView)
-            let later = try #require(findButton(labeled: "稍后", in: content))
-            later.performClick(nil)
-            #expect(accessibilityRequests == 0)
             app.applicationDidBecomeActive(Notification(name: NSApplication.didBecomeActiveNotification))
         }
         #expect(!app.overlay.enableMicrophone.isHiddenOrHasHiddenAncestor)
+        #expect(microphoneRequests == 0)
         #expect(app.overlay.downloadProgress.isHiddenOrHasHiddenAncestor)
         app.flow.handle(.start)
         #expect(capture.receive == nil)
@@ -819,7 +827,6 @@ import Testing
             app.overlay.panel.orderOut(nil)
         }
         let content = try #require(app.settingsWindow.window?.contentView)
-        #expect(app.settingsWindow.gpu.isHiddenOrHasHiddenAncestor)
         #if DEBUG
         #expect(findButton(labeled: "查看纠错模型上下文", in: content)?.isHiddenOrHasHiddenAncestor != false)
         #endif
@@ -842,7 +849,6 @@ import Testing
         correction.selectItem(withTitle: model.title)
         let correctionAction = try #require(correction.action)
         correction.sendAction(correctionAction, to: correction.target)
-        #expect(!app.settingsWindow.gpu.isHiddenOrHasHiddenAncestor)
 
         let optionalDeadline = ContinuousClock.now.advanced(by: .seconds(2))
         while !containsLabel("\(model.title) 下载中 50%", in: content) && ContinuousClock.now < optionalDeadline {
@@ -887,12 +893,10 @@ import Testing
         #endif
         correction.selectItem(withTitle: DictationCorrectionModel.off.title)
         correction.sendAction(correctionAction, to: correction.target)
-        #expect(app.settingsWindow.gpu.isHiddenOrHasHiddenAncestor)
         #if DEBUG
         #expect(findButton(labeled: "查看纠错模型上下文", in: content)?.isHiddenOrHasHiddenAncestor != false)
         #endif
         app.settingsWindow.automaticVocabulary.performClick(nil)
-        #expect(!app.settingsWindow.gpu.isHiddenOrHasHiddenAncestor)
         #if DEBUG
         #expect(findButton(labeled: "查看纠错模型上下文", in: content)?.isHiddenOrHasHiddenAncestor != false)
         #endif
@@ -918,7 +922,7 @@ import Testing
             replyToQuit: { quit = $0 })
         app.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
         #expect(app.overlay.panel.isVisible)
-        #expect(app.overlay.status.stringValue == "全局快捷键")
+        #expect(app.overlay.status.stringValue == "按住左侧声波说话")
         #expect(app.overlay.editor.isHiddenOrHasHiddenAncestor)
         let overlayContent = try #require(app.overlay.panel.contentView)
         let enableAccessibility = try #require(findButton(labeled: "启用辅助功能", in: overlayContent))
@@ -933,9 +937,13 @@ import Testing
         #expect(findButton(labeled: "启用全局快捷键", in: settingsContent) == nil)
         #expect(findButton(labeled: "允许跨应用插入", in: settingsContent) == nil)
         #expect(containsLabel("Qwen3-ASR 1.7B", in: settingsContent))
-        app.settingsWindow.vocabulary.stringValue = "Voxloom"
+        let terms = "飞书文档，Core Audio, Voxloom"
+        app.settingsWindow.vocabulary.stringValue = terms
         app.settingsWindow.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
-        #expect(DictationSettings(defaults: defaults).vocabulary == "Voxloom")
+        #expect(DictationSettings(defaults: defaults).vocabulary == terms)
+        #expect(containsLabel("多个词汇用中文或英文逗号分隔，词组内保留空格。", in: settingsContent))
+        let permissionPrompt = "在系统设置的「辅助功能」中允许 \(VoxloomIdentity.displayName())"
+        #expect(containsLabel(permissionPrompt, in: settingsContent))
         let settingsAction = try #require(findButton(labeled: "启用辅助功能", in: settingsContent))
         settingsAction.performClick(nil)
         #expect(accessibilityRequests == 2)
@@ -944,7 +952,10 @@ import Testing
         postingAllowed = true
         workspace.post(name: NSWorkspace.didActivateApplicationNotification, object: NSWorkspace.shared)
         #expect(enableAccessibility.isHiddenOrHasHiddenAncestor)
+        #expect(settingsAction.isHiddenOrHasHiddenAncestor)
         #expect(!settingsAction.isEnabled)
+        #expect(!containsLabel(permissionPrompt, in: settingsContent))
+        #expect(containsLabel("全局快捷键和自动插入已启用", in: settingsContent))
         #expect(app.overlay.status.stringValue == "按住声波或 Fn 说话")
         #expect(app.applicationShouldTerminate(NSApp) == .terminateLater)
         let end = ContinuousClock.now.advanced(by: .seconds(1))
@@ -1020,7 +1031,7 @@ import Testing
         #expect(revealed == [bundle])
         guide.performClose(nil)
         #expect(!guide.isVisible)
-        #expect(app.overlay.deferAccessibility.isHiddenOrHasHiddenAncestor)
+        #expect(!app.overlay.enableAccessibility.isHiddenOrHasHiddenAncestor)
 
         app.showSettings()
         app.settingsWindow.enableAccessibility.performClick(nil)
@@ -1199,14 +1210,14 @@ import Testing
 
         let capture = FlowCapture()
         let app = VoxloomCoordinator(root: root, defaults: defaults, pasteboard: board,
-                                     recognizer: { _ in SampleRecognizer() }, capture: { capture }, activate: {},
+                                     recognizer: { _ in SampleRecognizer() }, capture: { capture },
+                                     insertion: .init(foregroundTarget: { 101 }, canPost: { false }, paste: { _, _ in false }),
+                                     activate: {},
                                      permissions: .init(isTrusted: { false }, microphoneAuthorization: { .authorized }))
         app.connectViews()
         app.applicationDidBecomeActive(Notification(name: NSApplication.didBecomeActiveNotification))
         app.applicationDidResignActive(Notification(name: NSApplication.didResignActiveNotification))
         #expect(app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false))
-        let rootView = try #require(app.overlay.panel.contentView)
-        try #require(findButton(labeled: "稍后", in: rootView)).performClick(nil)
         func recordDraft() async throws {
             app.flow.handle(.start)
             let deadline = ContinuousClock.now.advanced(by: .seconds(2))
@@ -1267,6 +1278,7 @@ import Testing
         #expect(app.overlay.editor.string == "示例草稿")
         app.overlay.clear.performClick(nil)
         #expect(app.overlay.editor.string.isEmpty)
+        let rootView = try #require(app.overlay.panel.contentView)
         let hide = try #require(findButton(labeled: "隐藏悬浮窗口", in: rootView))
         hide.performClick(nil)
         #expect(!app.overlay.panel.isVisible)

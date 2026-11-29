@@ -226,6 +226,24 @@ import Testing
         await session.shutdown()
     }
 
+    @Test func commaSeparatedVocabularyKeepsCompletePhrasesForRecognitionAndCorrection() async throws {
+        let capture = DraftCapture()
+        let recognizer = ContextRecordingRecognizer()
+        let corrector = DraftCorrector()
+        let session = DictationSession(live: LiveSpeechSession(capture: capture), recognitionPromptByteLimit: 24)
+        session.setCorrector(corrector, vocabulary: "")
+        session.start(recognizer: recognizer, options: .init(context: " Core Audio ， 飞书文档, Voice Input 、 "))
+        try await waitUntil { capture.sink != nil }
+        capture.sink?([1000, -1000])
+        try await waitUntil { session.state.live.samples.count == 2 }
+        session.stopForAutomaticInsertion()
+        try await waitUntil { session.state.isReadyForAutomaticInsertion }
+
+        #expect(await recognizer.options.first?.context == "Core Audio, 飞书文档")
+        #expect(await corrector.requests == [.init(text: "去公园。", vocabulary: "Core Audio, 飞书文档, Voice Input")])
+        await session.shutdown()
+    }
+
     @Test func releasingFnLetsTheInFlightEditFinishBeforeTakingTheLatestSnapshot() async throws {
         let clock = HistoricalScheduler(initialClock: Date(timeIntervalSince1970: 0))
         let capture = DraftCapture()

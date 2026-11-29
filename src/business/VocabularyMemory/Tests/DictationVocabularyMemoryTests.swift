@@ -177,6 +177,8 @@ struct DictationVocabularyMemoryTests {
         #expect(try await memory.recognitionContext(manual: "Git", byteLimit: 10) == "Git\n验证")
         #expect(try await memory.recognitionContext(manual: "验证", byteLimit: 13) == "验证\n复核")
         #expect(try await memory.recognitionContext(manual: "语音", byteLimit: 5) == "语")
+        #expect(try await memory.recognitionContext(manual: "Core Audio，验证", byteLimit: 26) == "Core Audio, 验证, 复核")
+        #expect(try await memory.recognitionContext(manual: "飞书文档, Core Audio", byteLimit: 16) == "飞书文档")
     }
 
     @Test func retainsInsertionTimeAndListsRecentlyLearnedTermsFirst() async throws {

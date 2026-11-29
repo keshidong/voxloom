@@ -165,6 +165,9 @@ public actor DictationVocabularyMemory {
 
     nonisolated static func recognitionContext(manual: String, rankedTerms: [String], byteLimit: Int) -> String {
         guard byteLimit > 0 else { return "" }
+        if let hints = DictationVocabularyList(manual) {
+            return hints.formatted(byteLimit: byteLimit, appending: rankedTerms)
+        }
         var result = ""
         var availableBytes = byteLimit
         for character in manual {

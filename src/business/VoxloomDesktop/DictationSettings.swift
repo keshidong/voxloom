@@ -31,7 +31,6 @@ struct DictationSettings: Equatable {
     var trigger: DictationTrigger = .fn
     var language: RecognitionLanguage = .chinese
     var correctionModel: DictationCorrectionModel = .off
-    var usesGPU = true
     var usesVoiceIsolation = false
     var vocabulary = ""
     var learnsVocabulary = false
@@ -44,7 +43,6 @@ struct DictationSettings: Equatable {
         trigger = DictationTrigger(stored: saved?["trigger"] as? [String: Any]) ?? .fn
         language = (saved?["language"] as? String).flatMap(RecognitionLanguage.init(rawValue:)) ?? language
         correctionModel = (saved?["correctionModel"] as? String).flatMap(DictationCorrectionModel.init(rawValue:)) ?? .off
-        usesGPU = saved?["gpu"] as? Bool ?? true
         usesVoiceIsolation = saved?["voiceIsolation"] as? Bool ?? usesVoiceIsolation
         vocabulary = saved?["vocabulary"] as? String ?? ""
         learnsVocabulary = saved?["learnsVocabulary"] as? Bool ?? false
@@ -54,7 +52,7 @@ struct DictationSettings: Equatable {
         defaults.set([
             "model": model.rawValue, "trigger": trigger.stored, "language": language.rawValue,
             "correctionModel": correctionModel.rawValue,
-            "gpu": usesGPU, "vocabulary": vocabulary,
+            "vocabulary": vocabulary,
             "voiceIsolation": usesVoiceIsolation, "learnsVocabulary": learnsVocabulary
         ], forKey: Self.key)
     }

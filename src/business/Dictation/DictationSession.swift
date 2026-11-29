@@ -78,6 +78,12 @@ public struct DictationState: Sendable, Equatable {
 
     public func start(recognizer: any SpeechRecognizer, options: RecognitionOptions = .init()) {
         guard state.phase == .editing else { return }
+        if let limit = recognitionPromptByteLimit, let hints = DictationVocabularyList(options.context) {
+            vocabulary = hints.formatted()
+            live.start(recognizer: recognizer,
+                       options: .init(language: options.language, context: hints.formatted(byteLimit: limit)))
+            return
+        }
         vocabulary = options.context
         let recognitionOptions = recognitionPromptByteLimit.map { limit in
             RecognitionOptions(language: options.language, context: Self.boundedVocabulary(options.context, byteLimit: limit))

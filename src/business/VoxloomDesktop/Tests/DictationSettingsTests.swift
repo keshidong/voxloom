@@ -61,7 +61,6 @@ struct DictationSettingsTests {
         #expect(DictationSettings(defaults: defaults) == DictationSettings())
         var settings = DictationSettings()
         settings.language = .english
-        settings.usesGPU = false
         settings.usesVoiceIsolation = true
         settings.vocabulary = "Core Audio"
         settings.save(to: defaults)
@@ -81,6 +80,5 @@ struct DictationSettingsTests {
         #expect(settings.language == .english)
         #expect(settings.vocabulary == "Core Audio")
         #expect(settings.correctionModel == .omni)
-        #expect(!settings.usesGPU)
     }
 }

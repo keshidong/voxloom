@@ -22,6 +22,8 @@ https://github.com/user-attachments/assets/ba8e347f-90a5-4c69-8527-2a99a8ff8b53
 
 Choose **Enable Accessibility** (启用辅助功能) in the floating bar to open the guide. You can grant the two permissions in either order.
 
+To dictate into a Voxloom draft, hold the waveform button or hold **Fn** while a Voxloom window has focus. Clicking the waveform or pressing the shortcut for the first time opens the microphone prompt. Allow access, then press and hold again to record. Global shortcuts and insertion into other apps use Accessibility permission.
+
 1. **Accessibility.** Choose **Open System Settings** (打开系统设置), drag the Accessibility card from the guide into the Accessibility list, then turn on Voxloom.
 2. **Microphone.** Choose **Authorize** (授权) on the Microphone card, then click **Allow** in the macOS prompt. Start dictating when the model is ready.
 
@@ -43,8 +45,8 @@ You can also hold the waveform button on the floating bar. If Voxloom cannot ver
 
 ## Models and privacy
 
-- **Transcription** uses local Qwen3-ASR 1.7B (4-bit) with Chinese, English, automatic language detection, and vocabulary hints. Upgrading switches existing Whisper selections to Qwen3-ASR.
-- **Audio review** is off by default. Builds that offer Qwen3-Omni can enable it in Settings with a roughly 19.9 GB download. It reviews the audio and draft using up to 300 cleaned words from the target window.
+- **Transcription** uses local Qwen3-ASR 1.7B (4-bit) with Chinese, English, automatic language detection, and vocabulary hints. Upgrading switches existing Whisper selections to Qwen3-ASR. Separate vocabulary hints with English or Chinese commas, as in `Feishu Docs, Core Audio, Voxloom`.
+- **Audio review** is off by default. Builds that offer Qwen3-Omni can enable it in Settings with a roughly 19.9 GB download. It reviews the audio and draft using up to 300 cleaned words from the target window. Omni uses the GPU by default.
 
 In a historical M2 Pro sample, the app and loaded Qwen ASR used about 1.92 GiB of memory. Omni resource usage still needs a separate measurement.
 
