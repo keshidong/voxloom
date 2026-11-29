@@ -98,7 +98,7 @@ python3 -B scripts/transcription-eval/context_gate.py "$work/asr.json" \
 
 GitHub 托管的 `macos-15` ARM runner 有 7 GB 内存。Omni 全量工作流使用标有 `voxloom-omni` 的专用 Apple Silicon runner，只接收 `main` 上的受信任任务。本地 32 GB M2 Pro 跑双模型时已出现 Metal 内存不足，专用机建议使用至少 48 GB 统一内存。为 runner 设置 `VOXLOOM_CONTEXT_DATA_DIR` 指向其独立数据目录，在 GitHub 手动运行 **Full contextual transcription regression** 并选择 `capture_baseline`。复核报告后，将它保存为该目录下的 `baseline-review.json`。将 `VOXLOOM_FULL_CONTEXT_REGRESSION` 设为 `true` 后，发布会再运行全量 Omni。引擎错误、精度退化、更多空转录、p50 或 p95 增加超过 15% 都会阻止发布。更换专用机、升级语料版本或确认模型改进时，重新审查并冻结基线。 [GitHub 托管 runner 规格](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
 
-## ASR 编号与小数格式验证
+## ASR 数字格式验证
 
 使用 macOS 的 Tingting 语音生成编号、带不同单位的小数和普通语句，在 Qwen-ASR 的公开转写接口直接验证输出。
 
@@ -112,6 +112,18 @@ say -v Tingting --file-format=WAVE --data-format=LEI16@16000 -o "$fixtures/lengt
 say -v Tingting --file-format=WAVE --data-format=LEI16@16000 -o "$fixtures/weight.wav" '两点九千克和一点九斤。'
 say -v Tingting --file-format=WAVE --data-format=LEI16@16000 -o "$fixtures/prose.wav" '公司选了 B 方案，下午三点开会。'
 VOXLOOM_QWEN_FORMAT_FIXTURES="$fixtures" bash scripts/swift-command.sh test --filter realQwenASRFormatsClearIdentifiersAndDecimalsWithoutReview
+```
+
+日期、井号编号、数量和百分比也使用合成语音经过 Qwen-ASR 公开接口验证。模块测试额外覆盖金额、量词和计量单位，以及易被误改的时间表达、概数和惯用语。
+
+```bash
+fixtures="$PWD/.build/number-format-audio"
+mkdir -p "$fixtures"
+say -v Tingting --file-format=WAVE --data-format=LEI16@16000 -o "$fixtures/date.wav" '日期是二零二六年三月十八号。'
+say -v Tingting --file-format=WAVE --data-format=LEI16@16000 -o "$fixtures/hash.wav" '请看井号二三。'
+say -v Tingting --file-format=WAVE --data-format=LEI16@16000 -o "$fixtures/quantity.wav" '一百七十八个苹果。'
+say -v Tingting --file-format=WAVE --data-format=LEI16@16000 -o "$fixtures/percent.wav" '目前完成了百分之四十五。'
+VOXLOOM_QWEN_NUMBER_FIXTURES="$fixtures" bash scripts/swift-command.sh test --filter realQwenASRFormatsSpokenNumbersWithoutReview
 ```
 
 ## Omni 真实模型验证
@@ -136,6 +148,21 @@ VOXLOOM_TEST_OMNI_CONTEXT_FIXTURES="$fixtures" bash scripts/swift-command.sh tes
 ```
 
 在同一条测试命令前设置 `VOXLOOM_TEST_OMNI_SERVER="$PWD/.runtime/llama-build/bin/llama-server"` 可走私有套接字的预热路径。测试对每段录音先预热 300 词窗口上下文，再计时并验证复核结果。
+
+### 自动词库评测
+
+语料逐条记录转录初稿、编辑后的文本和应当记住的词对。`expected` 为空的用例检查日常改写、切换人物、追加内容和数字格式会不会误入库。手工构造的人名覆盖姓、名字中间和末尾的单字误识别，也覆盖单独重打全名。 [评测语料](../src/business/Qwen/Tests/Fixtures/VocabularyLearningCases.jsonl)
+
+`fleurs_synthetic_error` 使用本仓库 FLEURS 普通话测试样本的参考文字，按 `sourceID` 对应原始句子 ID，初稿里的错误为人工构造。文本来自 Google FLEURS，许可为 CC BY 4.0。 [固定版本](https://huggingface.co/datasets/google/fleurs/tree/3c5cd38623376cb92bc769d5193891b564853276) [许可](https://creativecommons.org/licenses/by/4.0/)
+
+`hyporadise_preview` 截取 Peaceful Data 的 HyPoradise-v0 页面所展示的 ATIS 识别候选与参考稿。`sourceID` 和 `hypothesisRank` 记录上游样本和候选排序。上游标注 MIT 许可。 [上游语料及预览](https://huggingface.co/datasets/PeacefulData/HyPoradise-v0)
+
+第一条命令把标注词对和 `rejected` 中的反例交给本地入库规则。带有 `localAdmissionKnownIssue` 的样本会把当前漏学报告为已知失败。第二条在已准备好 Omni 权重和运行时的机器上运行，从同一份语料提取候选，逐条核对完整词对和专名分类，并检查学习结果能否进入后续转录的词表。
+
+```bash
+bash scripts/swift-command.sh test --filter vocabularyEvaluationCorpusChecksLocalAdmissionAgainstGold
+VOXLOOM_TEST_OMNI_VOCABULARY=1 bash scripts/swift-command.sh test --filter omniLearnsFromVocabularyEvaluationCorpus
+```
 
 ## 覆盖率门槛
 

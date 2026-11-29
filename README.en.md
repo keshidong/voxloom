@@ -22,6 +22,8 @@ https://github.com/user-attachments/assets/ba8e347f-90a5-4c69-8527-2a99a8ff8b53
 
 Choose **Enable Accessibility** (启用辅助功能) in the floating bar to open the guide. You can grant the two permissions in either order.
 
+To dictate into a Voxloom draft, hold the waveform button or hold **Fn** while a Voxloom window has focus. Clicking the waveform or pressing the shortcut for the first time opens the microphone prompt. Allow access, then press and hold again to record. Global shortcuts and insertion into other apps use Accessibility permission.
+
 1. **Accessibility.** Choose **Open System Settings** (打开系统设置), drag the Accessibility card from the guide into the Accessibility list, then turn on Voxloom.
 2. **Microphone.** Choose **Authorize** (授权) on the Microphone card, then click **Allow** in the macOS prompt. Start dictating when the model is ready.
 
@@ -35,16 +37,16 @@ Voxloom uses ad hoc signing and has no Apple notarization. If Accessibility stop
 
 | Action | Controls |
 | --- | --- |
-| Insert directly | Place the cursor in the target field, hold **Fn** to speak, then release. Voxloom requests a paste once it verifies that the original field is still focused. |
-| Edit before inserting | Press **E** while holding **Fn**. Release to open the draft, then press **Enter** to insert or **Shift+Enter** for a new line. |
+| Insert directly | Place the cursor at the insertion point. Press **Fn** to start recording. After release, Voxloom captures about 150 ms more audio to retain the end of the utterance. It requests a paste once it verifies that the original field or document canvas is still focused. |
+| Edit before inserting | Press **E** while holding **Fn**. Release to open the draft. In the draft window, press **Enter** to insert or **Shift+Enter** for a new line. |
 | Cancel the recording | Press **Esc** while holding **Fn**. |
 
-You can also hold the waveform button on the floating bar. If Voxloom cannot verify the target, it keeps the transcript in the draft for editing, copying, or manual insertion. Each recording can last up to 60 seconds. The push-to-talk shortcut is configurable in Settings.
+You can also hold the waveform button on the floating bar. If Voxloom cannot verify the target, it keeps the transcript in the draft for editing, copying, or manual insertion. When the draft is collapsed, press **Enter** at the original insertion point if you have not used the keyboard or pointer since dictating. Each recording can last up to 60 seconds. The push-to-talk shortcut is configurable in Settings.
 
 ## Models and privacy
 
-- **Transcription** uses local Qwen3-ASR 1.7B (4-bit) by default, with Chinese, English, automatic language detection, and vocabulary hints.
-- **Audio review** is off by default. Builds that offer Qwen3-Omni can enable it in Settings with a roughly 19.9 GB download. It reviews the audio and draft using up to 300 cleaned words from the target window.
+- **Transcription** uses local Qwen3-ASR 1.7B (4-bit) with Chinese, English, automatic language detection, and vocabulary hints. Upgrading switches existing Whisper selections to Qwen3-ASR. Separate vocabulary hints with English or Chinese commas, as in `Feishu Docs, Core Audio, Voxloom`.
+- **Audio review** is off by default. Builds that offer Qwen3-Omni can enable it in Settings with a roughly 19.9 GB download. It reviews the audio and draft using up to 300 cleaned words from the target window. Omni uses the GPU by default.
 
 In a historical M2 Pro sample, the app and loaded Qwen ASR used about 1.92 GiB of memory. Omni resource usage still needs a separate measurement.
 

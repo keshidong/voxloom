@@ -110,16 +110,14 @@ class AppBundlePackagingTest(unittest.TestCase):
             self.assertEqual({Path(call.args[0][-1]) for call in inspect.call_args_list}, set(binaries))
 
     def package(self, root, mlx_minimum, *, external_models=True, product="voxloom"):
-        for resource in (
+        resources = (
             f".build/release/{product}",
-            ".runtime/whisper-build/bin/whisper-cli",
             ".runtime/whisper-build/bin/vad-speech-segments",
             ".runtime/whisper-build/bin/voxloom-vad",
             ".runtime/asr_zh.wav",
             ".runtime/whisper.cpp-1.8.2/samples/jfk.wav",
             ".runtime/RxSwift-6.10.2/LICENSE.md",
             ".runtime/whisper.cpp-1.8.2/LICENSE",
-            ".runtime/llama-build/bin/llama-completion",
             ".runtime/llama-build/bin/llama-mtmd-cli",
             ".runtime/llama-build/bin/llama-server",
             ".runtime/llama.cpp-1.0.0/LICENSE",
@@ -127,10 +125,16 @@ class AppBundlePackagingTest(unittest.TestCase):
             ".runtime/qwen-asr-runtime/qwen-asr",
             ".runtime/qwen-asr-runtime/asr-site/mlx/core.cpython-312-darwin.so",
             ".runtime/qwen-asr-runtime/asr-site/mlx/lib/libmlx.dylib",
-            "models/ggml-tiny.bin", "models/ggml-base.bin", "models/ggml-silero-v5.1.2.bin",
-            "models/ggml-large-v3-turbo-q5_0.bin", "models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+            "models/ggml-silero-v5.1.2.bin",
             "models/Qwen3-ASR-1.7B-4bit/model.safetensors",
-        ):
+        )
+        if product == "voice-demo":
+            resources += (
+                ".runtime/whisper-build/bin/whisper-cli", ".runtime/llama-build/bin/llama-completion",
+                "models/ggml-tiny.bin", "models/ggml-base.bin", "models/ggml-large-v3-turbo-q5_0.bin",
+                "models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+            )
+        for resource in resources:
             file = root / resource
             file.parent.mkdir(parents=True, exist_ok=True)
             file.touch()

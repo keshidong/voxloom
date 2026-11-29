@@ -21,6 +21,12 @@ import SpeechFoundation
     let flow: VoxloomFlow
     private let defaults: UserDefaults
     private let models: LocalModels
+    private let vocabularyLearning: DictationVocabularyLearning
+    private var vocabularyWindow: VocabularyDataWindow?
+    #if DEBUG
+    private var learningActivityWindow: VocabularyDataWindow?
+    private let inputReadbackCheck = InputReadbackCheck()
+    #endif
     private let modelPreparation: ModelPreparation?
     private let enrollment: VoiceEnrollment
     private let voiceIsolator: VoiceIsolator?
@@ -31,7 +37,7 @@ import SpeechFoundation
     private let makeMonitor: (DictationKeyInput) -> DictationKeyMonitor
     private let keyScheduler: any SchedulerType
     private let replyToQuit: (Bool) -> Void
-    private lazy var input = DictationKeyInput(scheduler: keyScheduler, canConfirm: { [weak self] in self?.flow.canInsert == true },
+    private lazy var input = DictationKeyInput(scheduler: keyScheduler,
         recordingShortcut: { [weak self] shortcut in
             guard let self else { return false }
             switch shortcut {
@@ -40,12 +46,10 @@ import SpeechFoundation
             }
         },
         action: { [weak self] event in self?.receive(event) })
-    private lazy var mouseInput = DictationKeyInput(scheduler: keyScheduler, canConfirm: { false },
+    private lazy var mouseInput = DictationKeyInput(scheduler: keyScheduler,
         action: { [weak self] event in self?.receive(event, from: .mouse) })
     private var monitor: DictationKeyMonitor?
     private var availability = DictationAvailability()
-    private var deferredAccessibility = false
-    private var needsAccessibilityGuide: Bool { !availability.canInsert && !deferredAccessibility }
     private var microphoneAuthorization: MicrophoneCapture.Authorization
     private var microphoneRequest: Task<Void, Never>?
     private var activationObservation: (any NSObjectProtocol)?
@@ -80,6 +84,10 @@ import SpeechFoundation
         let selected = DictationSettings(defaults: defaults)
         let models = LocalModels(root: root, downloadDirectory: downloadDirectory)
         self.models = models
+        let vocabularyFile = Self.applicationSupport.appendingPathComponent(Bundle.main.bundleIdentifier ?? "dev.voxloom.app")
+            .appending(path: "Vocabulary/learned.json")
+        let learning = DictationVocabularyLearning(memory: DictationVocabularyMemory(file: vocabularyFile))
+        vocabularyLearning = learning
         modelPreparation = models.downloads.map { ModelPreparation(downloads: $0, download: downloadModel) }
         let directory = voiceSampleDirectory ?? Self.voiceSampleDirectory
         let store = VoiceSampleStore(directory: directory)
@@ -98,7 +106,10 @@ import SpeechFoundation
             recognizer: recognizer ?? models.recognizer,
             insertion: insertion ?? CaretInsertion(foregroundTarget: SystemPaste.foregroundTarget,
                 canPost: { permissions.canInsert }, paste: systemPaste.paste, captureFocus: SystemTextInput.captureFocus,
-                applicationInfo: SystemTextInput.applicationInfo, readApplicationContext: SystemTextInput.readContextText),
+                captureDocumentFocus: SystemTextInput.captureDocumentFocus,
+                captureWindowFocus: SystemTextInput.captureWindowFocus, pointerActivity: SystemTextInput.pointerActivity,
+                applicationInfo: SystemTextInput.applicationInfo, readApplicationContext: SystemTextInput.readContextText,
+                captureLearningField: SystemTextInput.captureLearningField),
             prepareVoiceIsolation: {
                 guard let voiceIsolator else { throw VoiceIsolationSetupError.unavailable }
                 guard models.downloads?.isInstalled("voiceIsolation") != false else {
@@ -112,7 +123,8 @@ import SpeechFoundation
                     final: { audio in try await voiceIsolator.isolate(audio, references: references) })
             },
             recognitionAvailable: { models.canRecognize($0.model) },
-            audioReviewer: { models.audioReviewer(for: $0, onApplicationContextSubmitted: onContextSubmitted) })
+            audioReviewer: { models.audioReviewer(for: $0, onApplicationContextSubmitted: onContextSubmitted) },
+            vocabularyLearning: learning, vocabularyScheduler: keyScheduler)
         settingsWindow = SettingsWindow(settings: selected, hasModelDownloads: modelPreparation != nil, supportsOmni: models.supportsOmni)
         #if DEBUG
         settingsWindow.onShowOmniContext = { contextPreview.show() }
@@ -140,11 +152,29 @@ import SpeechFoundation
         let monitor = makeMonitor(input)
         self.monitor = monitor
         monitor.setTrigger(flow.settings.trigger)
+        monitor.onConfirmDraftWithReturn = { [weak self] in
+            guard let self, overlay.hasCollapsedDraft else { return false }
+            return flow.confirmSavedDraftWithReturn()
+        }
+        monitor.onTypingActivity = { [weak self] isReturn in
+            self?.flow.discardReturnTarget()
+            self?.flow.keyboardActivity(isReturn: isReturn)
+            #if DEBUG
+            self?.inputReadbackCheck.inputChanged()
+            #endif
+        }
         monitor.start()
         activationObservation = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshKeyboardMonitoring() }
+            MainActor.assumeIsolated {
+                self?.flow.discardReturnTarget()
+                self?.flow.frontmostApplicationChanged()
+                #if DEBUG
+                self?.inputReadbackCheck.frontmostChanged()
+                #endif
+                self?.refreshKeyboardMonitoring()
+            }
         }
         connectViews()
         flow.prepareForFirstRecording()
@@ -180,6 +210,9 @@ import SpeechFoundation
     }
 
     func stop() async {
+        #if DEBUG
+        inputReadbackCheck.stop()
+        #endif
         overlay.holdToTalk.cancelPress()
         hideAccessibilityGuide()
         enrollment.cancel()
@@ -202,14 +235,19 @@ import SpeechFoundation
     }
 
     private func wireControls() {
-        overlay.holdToTalk.onPressChanged = { [weak self] down, timestamp in
-            self?.mouseInput.changed(down: down, at: timestamp)
+        overlay.holdToTalk.onPressChanged = { [weak self] down in
+            guard let self else { return }
+            if down, enrollment.active == nil, permissions.microphoneAuthorization() == .notDetermined {
+                overlay.holdToTalk.cancelPress()
+                enableMicrophone()
+                return
+            }
+            mouseInput.changed(down: down, waitsForHold: true)
         }
         overlay.holdToTalk.onCancelPress = { [weak self] in self?.mouseInput.interrupt() }
         for (control, selector) in [
             (overlay.settings, #selector(showSettings)),
             (overlay.enableAccessibility, #selector(enableAccessibility)),
-            (overlay.deferAccessibility, #selector(deferAccessibility)),
             (overlay.enableMicrophone, #selector(enableMicrophone)), (overlay.retryModelDownload, #selector(retryASR)),
             (overlay.insert, #selector(insertDraft)), (overlay.clear, #selector(clearDraft)),
             (overlay.copy, #selector(copyDraft)), (settingsWindow.enableAccessibility, #selector(enableAccessibility))
@@ -220,6 +258,16 @@ import SpeechFoundation
         flow.onChange = { [weak self] in self?.renderOverlay() }
         flow.onOpenDraft = { [weak overlay] in overlay?.showDraftEditor() }
         overlay.onEdit = { [weak flow] text, visible, range in flow?.edit(text, basedOn: visible, replacedRange: range) }
+        settingsWindow.onShowVocabulary = { [weak self] in self?.showVocabulary() }
+        #if DEBUG
+        settingsWindow.onShowLearningActivity = { [weak self] in self?.showLearningActivity() }
+        settingsWindow.onShowInputReadbackCheck = { [weak self] in
+            self?.activate()
+            self?.inputReadbackCheck.show()
+        }
+        #endif
+        vocabularyLearning.onChange = { [weak self] in self?.refreshVocabularyViews() }
+        configureVocabularyLearning()
         overlay.editor.onClearDraft = { [weak self] in
             guard let self, flow.canStart, overlay.clear.isEnabled else { return false }
             clearDraft()
@@ -231,10 +279,11 @@ import SpeechFoundation
             value.save(to: defaults)
             if previous.trigger != value.trigger { monitor?.setTrigger(value.trigger) }
             flow.apply(value)
-            if previous.model != value.model { modelPreparation?.cancel(previous.model.rawValue) }
-            if value.model != .qwen { modelPreparation?.cancel(LocalModels.qwenVoiceActivityGroup) }
-            if previous.correctionModel != value.correctionModel, let group = previous.correctionModel.downloadGroup {
+            if previous.omniDownloadGroup != value.omniDownloadGroup, let group = previous.omniDownloadGroup {
                 modelPreparation?.cancel(group)
+            }
+            if previous.learnsVocabulary != value.learnsVocabulary {
+                configureVocabularyLearning()
             }
             if !value.usesVoiceIsolation { modelPreparation?.cancel("voiceIsolation") }
             prepareSelectedModels()
@@ -244,7 +293,7 @@ import SpeechFoundation
         }
         settingsWindow.onTriggerCapture = { [weak self] capturing in self?.monitor?.setSelectingTrigger(capturing) }
         settingsWindow.onRetryModel = { [weak self] model in
-            if model == self?.flow.settings.correctionModel.downloadGroup { self?.prepareCorrectionModelDownload(retry: true) }
+            if model == self?.flow.settings.omniDownloadGroup { self?.prepareCorrectionModelDownload(retry: true) }
             else if model == LocalModels.qwenVoiceActivityGroup { self?.prepareQwenVoiceActivityDownload(retry: true) }
             else { self?.modelPreparation?.prepare(model, retry: true) }
         }
@@ -269,6 +318,36 @@ import SpeechFoundation
         settingsWindow.updateVoiceEnrollment(enrollment, modelAvailable: voiceIsolator != nil)
     }
 
+    private func configureVocabularyLearning() {
+        let settings = flow.settings
+        vocabularyLearning.configure(enabled: settings.learnsVocabulary, extract: models.vocabularyExtractor(for: settings))
+    }
+
+    private func refreshVocabularyViews() {
+        vocabularyWindow?.render(vocabularyLearning)
+        #if DEBUG
+        learningActivityWindow?.render(vocabularyLearning)
+        #endif
+    }
+
+    private func showVocabulary() {
+        let page = vocabularyWindow ?? VocabularyDataWindow(page: .vocabulary)
+        vocabularyWindow = page
+        page.render(vocabularyLearning)
+        activate()
+        page.showWindow(nil)
+    }
+
+    #if DEBUG
+    private func showLearningActivity() {
+        let page = learningActivityWindow ?? VocabularyDataWindow(page: .activity)
+        learningActivityWindow = page
+        page.render(vocabularyLearning)
+        activate()
+        page.showWindow(nil)
+    }
+    #endif
+
     private func prepareSelectedModels() {
         guard let modelPreparation else { return }
         let settings = flow.settings
@@ -281,7 +360,7 @@ import SpeechFoundation
 
     private func prepareQwenVoiceActivityDownload(retry: Bool = false) {
         let group = LocalModels.qwenVoiceActivityGroup
-        guard flow.settings.model == .qwen, let modelPreparation,
+        guard let modelPreparation,
               modelPreparation.status(for: RecognitionModel.qwen.rawValue) == .ready,
               modelPreparation.statusIfAvailable(for: group) != nil else { return }
         modelPreparation.prepare(group, retry: retry)
@@ -289,7 +368,7 @@ import SpeechFoundation
 
     private func prepareCorrectionModelDownload(retry: Bool = false) {
         let settings = flow.settings
-        guard let group = settings.correctionModel.downloadGroup, let modelPreparation,
+        guard let group = settings.omniDownloadGroup, let modelPreparation,
               modelPreparation.statusIfAvailable(for: group) != nil,
               models.supportsOmni,
               modelPreparation.status(for: settings.model.rawValue) == .ready else { return }
@@ -311,6 +390,7 @@ import SpeechFoundation
             prepareCorrectionModelDownload()
         }
         if model == "voiceIsolation" { prepareVoiceIsolationIfEnabled() }
+        if model == settings.omniDownloadGroup { configureVocabularyLearning() }
     }
 
     private func prepareVoiceIsolationIfEnabled() {
@@ -360,9 +440,7 @@ import SpeechFoundation
             if availability.canInsert, microphoneAuthorization == .authorized { hideAccessibilityGuide() }
         }
         let setup: VoiceBarSetup?
-        if needsAccessibilityGuide, flow.canStart {
-            setup = .accessibility
-        } else if microphoneRequest != nil {
+        if microphoneRequest != nil {
             setup = .requestingMicrophone
         } else if microphoneAuthorization != .authorized {
             setup = .microphone(microphoneAuthorization)
@@ -378,15 +456,15 @@ import SpeechFoundation
         if event == .start {
             guard enrollment.active == nil else { return }
             refreshPermissions()
-            guard !needsAccessibilityGuide, microphoneAuthorization == .authorized else {
+            guard microphoneAuthorization == .authorized else {
                 if source == .mouse { overlay.holdToTalk.cancelPress() }
                 else { overlay.show(in: NSScreen.main?.visibleFrame) }
-                if !needsAccessibilityGuide, microphoneAuthorization == .notDetermined { enableMicrophone() }
+                if microphoneAuthorization == .notDetermined { enableMicrophone() }
                 return
             }
             if flow.canStart { enrollment.stopPlayback() }
         }
-        if event == .confirm || (event == .start && flow.canStart) { overlay.finishKeyboardEdit() }
+        if event == .start, flow.canStart { overlay.finishKeyboardEdit() }
         flow.handle(event, from: source)
         if event == .start, source == .keyboard { overlay.show(in: NSScreen.main?.visibleFrame) }
     }
@@ -399,7 +477,10 @@ import SpeechFoundation
         activate()
     }
 
-    @objc private func insertDraft() { receive(.confirm) }
+    @objc private func insertDraft() {
+        overlay.finishKeyboardEdit()
+        flow.insertDraft()
+    }
     @objc private func clearDraft() { flow.clearOrCancel() }
 
     @objc private func copyDraft() {
@@ -424,7 +505,7 @@ import SpeechFoundation
             guide.onOpenSettings = permissions.openAccessibilitySettings
             guide.onRequestMicrophone = { [weak self] in self?.enableMicrophone() }
             guide.onRevealApplication = { [permissions] in permissions.revealAccessibilityApplication(application) }
-            guide.onClose = { [weak self] in self?.deferAccessibility() }
+            guide.onClose = { [weak self] in self?.hideAccessibilityGuide() }
             accessibilityGuide = guide
         }
         accessibilityGuide?.present()
@@ -435,12 +516,6 @@ import SpeechFoundation
                 self?.refreshKeyboardMonitoring()
             }
         }
-    }
-
-    @objc private func deferAccessibility() {
-        deferredAccessibility = true
-        hideAccessibilityGuide()
-        renderOverlay()
     }
 
     private func hideAccessibilityGuide() {

@@ -7,34 +7,40 @@ import RxSwift
 @MainActor final class DictationKeyInput {
     enum RecordingShortcut: Equatable { case edit, cancel }
 
-    let canConfirm: () -> Bool
-    let action: (FunctionKeyGesture.Action) -> Void
+    private let action: (FunctionKeyGesture.Action) -> Void
     private let recordingShortcut: (RecordingShortcut) -> Bool
     private let scheduler: any SchedulerType
     private var gesture = FunctionKeyGesture()
     private var threshold: (any Disposable)?
 
-    init(scheduler: any SchedulerType = MainScheduler.instance, canConfirm: @escaping () -> Bool,
+    init(scheduler: any SchedulerType = MainScheduler.instance,
          recordingShortcut: @escaping (RecordingShortcut) -> Bool = { _ in false },
          action: @escaping (FunctionKeyGesture.Action) -> Void) {
         self.scheduler = scheduler
-        self.canConfirm = canConfirm
         self.action = action
         self.recordingShortcut = recordingShortcut
     }
 
-    func changed(down: Bool, at timestamp: TimeInterval) {
+    func changed(down: Bool, waitsForHold: Bool = false) {
         if down {
             guard gesture.press() else { return }
+            if !waitsForHold {
+                startHold()
+                return
+            }
             threshold = scheduler.scheduleRelative((), dueTime: .milliseconds(180)) { [weak self] _ in
-                if let self, let event = gesture.reachHoldThreshold() { action(event) }
+                self?.startHold()
                 return Disposables.create()
             }
         } else {
             threshold?.dispose()
             threshold = nil
-            if let event = gesture.release(at: timestamp, canConfirm: canConfirm()) { action(event) }
+            if let event = gesture.release() { action(event) }
         }
+    }
+
+    private func startHold() {
+        if let event = gesture.reachHoldThreshold() { action(event) }
     }
 
     func interrupt() {
@@ -68,6 +74,8 @@ import RxSwift
     private var selectingTrigger = false
     private var hold: Hold?
     var isGlobal: Bool { global != nil }
+    var onTypingActivity: ((Bool) -> Void)?
+    var onConfirmDraftWithReturn: (() -> Bool)?
 
     init(input: DictationKeyInput, isTrusted: @escaping () -> Bool,
          filterGlobal: @escaping FilterGlobal = { _, _ in nil },
@@ -157,7 +165,7 @@ import RxSwift
     private func filter(_ event: NSEvent) -> Bool {
         switch event.type {
         case .keyUp:
-            if hold == .key(event.keyCode) { releaseHold(at: event.timestamp) }
+            if hold == .key(event.keyCode) { releaseHold() }
             return consumedKeys.remove(event.keyCode) != nil
         case .keyDown:
             guard !selectingTrigger else { return false }
@@ -165,9 +173,13 @@ import RxSwift
                 if consumedKeys.contains(event.keyCode) { return true }
             } else {
                 consumedKeys.remove(event.keyCode)
+                if hold == nil, Self.isPlainReturn(event), onConfirmDraftWithReturn?() == true {
+                    consumedKeys.insert(event.keyCode)
+                    return true
+                }
                 if !trigger.isModifierOnly, event.keyCode == trigger.keyCode, trigger.permits(event.modifierFlags) {
                     consumedKeys.insert(event.keyCode)
-                    beginHold(.key(event.keyCode), at: event.timestamp)
+                    beginHold(.key(event.keyCode))
                     return true
                 }
                 if trigger.permits(event.modifierFlags),
@@ -180,6 +192,12 @@ import RxSwift
         }
         receive(event)
         return false
+    }
+
+    private static func isPlainReturn(_ event: NSEvent) -> Bool {
+        let key = Int(event.keyCode)
+        return (key == kVK_Return || key == kVK_ANSI_KeypadEnter) &&
+            event.modifierFlags.isDisjoint(with: [.shift, .control, .option, .command])
     }
 
     private func recordingShortcut(for keyCode: UInt16) -> DictationKeyInput.RecordingShortcut? {
@@ -196,6 +214,7 @@ import RxSwift
         case .flagsChanged: modifierChanged(event)
         case .keyDown:
             cancelHold()
+            onTypingActivity?(Self.isPlainReturn(event))
         default: break
         }
     }
@@ -204,10 +223,10 @@ import RxSwift
         let flags = event.modifierFlags
         if !trigger.requiredModifiers.isEmpty {
             if hold != nil {
-                if !trigger.hasRequiredModifiers(flags) { releaseHold(at: event.timestamp) }
+                if !trigger.hasRequiredModifiers(flags) { releaseHold() }
                 else if !trigger.permits(flags) { cancelHold() }
             } else if trigger.permits(flags), trigger.isModifierCombinationPress(event) {
-                beginHold(.modifiers, at: event.timestamp)
+                beginHold(.modifiers)
             }
             return
         }
@@ -216,19 +235,19 @@ import RxSwift
             cancelHold()
             return
         }
-        if !modifier.isPressed(flags) { releaseHold(at: event.timestamp) }
-        else if trigger.permits(flags) { beginHold(.modifiers, at: event.timestamp) }
+        if !modifier.isPressed(flags) { releaseHold() }
+        else if trigger.permits(flags) { beginHold(.modifiers) }
         else { cancelHold() }
     }
 
-    private func beginHold(_ value: Hold, at timestamp: TimeInterval) {
+    private func beginHold(_ value: Hold) {
         hold = value
-        input.changed(down: true, at: timestamp)
+        input.changed(down: true, waitsForHold: trigger != .fn)
     }
 
-    private func releaseHold(at timestamp: TimeInterval) {
+    private func releaseHold() {
         hold = nil
-        input.changed(down: false, at: timestamp)
+        input.changed(down: false)
     }
 
     private func cancelHold() {

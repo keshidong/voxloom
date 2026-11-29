@@ -4,6 +4,8 @@ import RxSwift
 
 @MainActor public protocol AudioCapturing: AnyObject {
     var sourceDescription: String { get }
+    /// Additional capture time after a normal stop request. Sources that return nil stop immediately.
+    var releaseTailDelay: DispatchTimeInterval? { get }
     func requestAccess() async throws
     func start(samples: @escaping @Sendable ([Int16]) -> Void, ended: @escaping @Sendable (String?) -> Void) throws
     func stop()
@@ -11,6 +13,7 @@ import RxSwift
 
 public extension AudioCapturing {
     var sourceDescription: String { "音频输入" }
+    var releaseTailDelay: DispatchTimeInterval? { nil }
 }
 
 /// Owns one live session. Rx coordinates audio, user actions, cadence and results.
@@ -30,6 +33,7 @@ public extension AudioCapturing {
     private var authorization: Task<Void, Never>?
     private var recognition: Task<Void, Never>?
     private var clock: (any Disposable)?
+    private var captureTail: (any Disposable)?
     private var recognizer: (any SpeechRecognizer)?
     private var options = RecognitionOptions()
     private var transcribedPreviewSamples = 0
@@ -68,8 +72,29 @@ public extension AudioCapturing {
         self.options = options
         input.onNext(.start)
     }
-    public func stop() { input.onNext(.stop) }
-    public func cancel() { input.onNext(.cancel) }
+
+    /// Finishes capture with the source's release delay. Interruptions can stop without the delay.
+    public func stop(collectingTail: Bool = true) {
+        guard collectingTail, state.phase == .recording, let delay = capture.releaseTailDelay else {
+            cancelCaptureTail()
+            input.onNext(.stop)
+            return
+        }
+        guard captureTail == nil else { return }
+        captureTail = scheduler.scheduleRelative(state.session, dueTime: delay) { [weak self] session in
+            // Give sample callbacks already queued on main their turn before finalization.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, state.session == session, state.phase == .recording, captureTail != nil else { return }
+                stop(collectingTail: false)
+            }
+            return Disposables.create()
+        }
+    }
+
+    public func cancel() {
+        cancelCaptureTail()
+        input.onNext(.cancel)
+    }
     public func clear() { input.onNext(.clear) }
 
     func takeCompletedAudio() -> AudioClip? {
@@ -84,6 +109,7 @@ public extension AudioCapturing {
         let provider = recognizer
         recognizer = nil
         recognitionAudio = nil
+        cancelCaptureTail()
         capture.stop()
         clock?.dispose()
         authorization?.cancel()
@@ -92,6 +118,11 @@ public extension AudioCapturing {
         // started owned audio work; its eventual reply is checked for cancellation.
         await recognition?.value
         if ownsRecognizer { await provider?.shutdown() }
+    }
+
+    private func cancelCaptureTail() {
+        captureTail?.dispose()
+        captureTail = nil
     }
 
     private func perform(_ effect: LiveEffect) {
@@ -121,6 +152,7 @@ public extension AudioCapturing {
                     .subscribe(onNext: { [weak self] _ in self?.input.onNext(.pulse) })
             } catch { input.onNext(.failed(id, error.localizedDescription)) }
         case .stopCapture:
+            cancelCaptureTail()
             capture.stop()
             clock?.dispose()
             clock = nil

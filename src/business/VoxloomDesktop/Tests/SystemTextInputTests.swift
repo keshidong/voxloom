@@ -54,9 +54,11 @@ struct SystemTextInputTests {
         tree.set(kAXNumberOfCharactersAttribute, on: field, to: NSNumber(value: text.utf16.count))
         var input = tree.input
         input.contextChildren = { $0 == window ? [field] : [] }
-        input.textForRange = { range, element in
-            guard element == field, range == NSRange(location: 0, length: text.utf16.count) else { return nil }
-            return text as CFString
+        input.readTextRange = { range, element in
+            guard element == field, range == NSRange(location: 0, length: text.utf16.count) else {
+                return .init(status: .illegalArgument, value: nil)
+            }
+            return .init(status: .success, value: text as CFString)
         }
 
         #expect(input.contextText(in: tree.app).replacingOccurrences(of: " ", with: "") == "早期内容终端输出当前输入")
@@ -125,6 +127,224 @@ struct SystemTextInputTests {
         #expect(tree.input.captureFocus(in: tree.app)?() == true)
     }
 
+    @MainActor @Test func aFieldWithNonTextAXValueCanBeReadViaItsTextRange() throws {
+        let tree = TextInputFocusFixture()
+        let editor = tree.element(role: kAXTextAreaRole)
+        let text = "音频复核。"
+        tree.set(kAXFocusedUIElementAttribute, on: tree.app, to: editor)
+        tree.set(kAXValueAttribute, on: editor, to: NSNumber(value: 1))
+        tree.set(kAXNumberOfCharactersAttribute, on: editor, to: NSNumber(value: text.utf16.count))
+        var input = tree.input
+        input.readTextRange = { range, element in
+            guard element == editor, range == NSRange(location: 0, length: text.utf16.count) else {
+                return .init(status: .illegalArgument, value: nil)
+            }
+            return .init(status: .success, value: text as CFString)
+        }
+
+        let field = try #require(input.learningField(in: tree.app, isFrontmost: { true }))
+        #expect(try field.snapshot().get().text == text)
+    }
+
+    @MainActor @Test(arguments: [kAXGroupRole, "AXWebArea", kAXTextAreaRole])
+    func readbackUsesTheFocusedEditorInsideAnEditableContainer(containerRole: String) throws {
+        let tree = TextInputFocusFixture()
+        let container = tree.element(role: containerRole)
+        let editor = tree.element(role: kAXTextAreaRole, selection: NSRange(location: 2, length: 0))
+        tree.set(kAXFocusedUIElementAttribute, on: tree.app, to: container)
+        tree.set(kAXFocusedUIElementAttribute, on: container, to: editor)
+        tree.set(kAXIsEditableAttribute, on: container, to: kCFBooleanTrue)
+        tree.set(kAXValueAttribute, on: container, to: String(repeating: "A", count: 32_769) as CFString)
+        tree.set(kAXValueAttribute, on: editor, to: "复核" as CFString)
+
+        let field = try #require(tree.input.learningField(in: tree.app, isFrontmost: { true }))
+        let snapshot = try field.snapshot().get()
+        #expect(snapshot.text == "复核")
+        #expect(snapshot.selection == NSRange(location: 2, length: 0))
+    }
+
+    @MainActor @Test func oversizedReadbackReportsTheRoleAndByteCountWithoutText() throws {
+        let tree = TextInputFocusFixture()
+        let editor = tree.element(role: kAXTextAreaRole)
+        let text = String(repeating: "测", count: 11_000)
+        tree.set(kAXFocusedUIElementAttribute, on: tree.app, to: editor)
+        tree.set(kAXValueAttribute, on: editor, to: text as CFString)
+
+        let field = try #require(tree.input.learningField(in: tree.app, isFrontmost: { true }))
+        guard case .failure(let failure) = field.snapshot() else {
+            Issue.record("Expected the oversized editor to be skipped")
+            return
+        }
+        #expect(failure.detail.contains("AXTextArea"))
+        #expect(failure.detail.contains("33000"))
+        #expect(failure.detail.contains("AXNumberOfCharacters：不支持"))
+        #expect(failure.detail.contains("AXSelectedTextRange：未提供"))
+        #expect(!failure.detail.contains("测测"))
+    }
+
+    @MainActor @Test func readbackUsesTheExplicitlyFocusedDescendantOfATextArea() throws {
+        let tree = TextInputFocusFixture()
+        let aggregate = tree.element(role: kAXTextAreaRole)
+        let group = tree.element(role: kAXGroupRole)
+        let composer = tree.element(role: kAXTextAreaRole, selection: NSRange(location: 2, length: 0))
+        let otherField = tree.element(role: kAXTextFieldRole)
+        tree.set(kAXFocusedUIElementAttribute, on: tree.app, to: aggregate)
+        tree.set(kAXValueAttribute, on: aggregate, to: String(repeating: "A", count: 35_124) as CFString)
+        tree.set(kAXValueAttribute, on: composer, to: "复核" as CFString)
+        tree.set(kAXFocusedAttribute, on: composer, to: kCFBooleanTrue)
+        tree.set(kAXValueAttribute, on: otherField, to: "无焦点" as CFString)
+        let children = [aggregate: [otherField, group], group: [composer]]
+        var input = tree.input
+        input.contextChildren = { children[$0] ?? [] }
+
+        let field = try #require(input.learningField(in: tree.app, isFrontmost: { true }))
+        let snapshot = try field.snapshot().get()
+        #expect(snapshot.text == "复核")
+        #expect(snapshot.selection == NSRange(location: 2, length: 0))
+    }
+
+    @MainActor @Test func readbackDoesNotGuessBetweenMultipleFocusedChildren() {
+        let tree = TextInputFocusFixture()
+        let aggregate = tree.element(role: kAXTextAreaRole)
+        let first = tree.element(role: kAXTextFieldRole)
+        let second = tree.element(role: kAXTextFieldRole)
+        tree.set(kAXFocusedUIElementAttribute, on: tree.app, to: aggregate)
+        tree.set(kAXValueAttribute, on: aggregate, to: "外层内容" as CFString)
+        tree.set(kAXFocusedAttribute, on: first, to: kCFBooleanTrue)
+        tree.set(kAXFocusedAttribute, on: second, to: kCFBooleanTrue)
+        var input = tree.input
+        input.contextChildren = { $0 == aggregate ? [first, second] : [] }
+
+        #expect(input.learningField(in: tree.app, isFrontmost: { true }) == nil)
+    }
+
+    @MainActor @Test func readbackUsesTheFocusedWindowsFieldWhenTheAppReportsAnotherTextArea() throws {
+        let tree = TextInputFocusFixture()
+        let window = tree.element(role: kAXWindowRole)
+        let conversation = tree.element(role: kAXTextAreaRole)
+        let composer = tree.element(role: kAXTextAreaRole, selection: NSRange(location: 2, length: 0))
+        tree.set(kAXFocusedWindowAttribute, on: tree.app, to: window)
+        tree.set(kAXFocusedUIElementAttribute, on: tree.app, to: conversation)
+        tree.set(kAXFocusedUIElementAttribute, on: window, to: composer)
+        tree.set(kAXValueAttribute, on: conversation, to: String(repeating: "A", count: 34_346) as CFString)
+        tree.set(kAXValueAttribute, on: composer, to: "复核" as CFString)
+
+        let field = try #require(tree.input.learningField(in: tree.app, isFrontmost: { true }))
+        let snapshot = try field.snapshot().get()
+        #expect(snapshot.text.utf8.count == 6)
+        #expect(snapshot.selection == NSRange(location: 2, length: 0))
+    }
+
+    @MainActor @Test func readbackUsesTheFieldRangeWhenAXValueContainsSurroundingText() throws {
+        let tree = TextInputFocusFixture()
+        let editor = tree.element(role: kAXTextAreaRole, selection: NSRange(location: 2, length: 0))
+        let text = "复核"
+        tree.set(kAXFocusedUIElementAttribute, on: tree.app, to: editor)
+        tree.set(kAXValueAttribute, on: editor, to: (String(repeating: "A", count: 34_346) + text) as CFString)
+        tree.set(kAXNumberOfCharactersAttribute, on: editor, to: NSNumber(value: text.utf16.count))
+        var input = tree.input
+        input.readTextRange = { range, element in
+            guard element == editor, range == NSRange(location: 0, length: text.utf16.count) else {
+                return .init(status: .illegalArgument, value: nil)
+            }
+            return .init(status: .success, value: text as CFString)
+        }
+        let field = try #require(input.learningField(in: tree.app, isFrontmost: { true }))
+        #expect(try field.snapshot().get().text == text)
+    }
+
+    @MainActor @Test func aClosedEditorCannotBeReplacedByAnotherEditorOnAppSwitch() throws {
+        let tree = TextInputFocusFixture()
+        let original = tree.element(role: kAXTextAreaRole)
+        let other = tree.element(role: kAXTextAreaRole)
+        var isFrontmost = true
+        tree.set(kAXFocusedUIElementAttribute, on: tree.app, to: original)
+        tree.set(kAXValueAttribute, on: original, to: "音频负荷用了六秒。" as CFString)
+        let field = try #require(tree.input.learningField(in: tree.app, isFrontmost: { isFrontmost }))
+        #expect(try field.snapshot().get().text == "音频负荷用了六秒。")
+
+        isFrontmost = false
+        tree.set(kAXRoleAttribute, on: original, to: nil)
+        tree.set(kAXFocusedUIElementAttribute, on: tree.app, to: other)
+        tree.set(kAXValueAttribute, on: other, to: "音频复核用了六秒。" as CFString)
+        #expect(throws: VocabularyFieldAccess.ReadFailure.self) { try field.snapshotAfterSwitch().get() }
+    }
+
+    @MainActor @Test func terminalScreenTextIsExcludedFromCommandReadback() throws {
+        let tree = TextInputFocusFixture()
+        let screen = tree.element(role: kAXTextAreaRole, selection: NSRange(location: 0, length: 0))
+        tree.set(kAXFocusedUIElementAttribute, on: tree.app, to: screen)
+        tree.set(kAXValueAttribute, on: screen, to: "% test\n旧输出\n% test" as CFString)
+        var input = tree.input
+        let read = input.readAttribute
+        var readScreen = false
+        input.readAttribute = { name, element in
+            if name == kAXValueAttribute, element == screen { readScreen = true }
+            return read(name, element)
+        }
+        let field = try #require(input.learningField(in: tree.app, bundleIdentifier: "com.apple.Terminal", isFrontmost: { true }))
+        guard case .failure(let error) = field.snapshot() else {
+            Issue.record("Expected Terminal screen readback to be excluded")
+            return
+        }
+        #expect(error.detail.contains("终端屏幕"))
+        #expect(!readScreen)
+    }
+
+    @MainActor @Test func terminalCanStillReadAnIndependentTextField() throws {
+        let tree = TextInputFocusFixture()
+        let search = tree.element(role: kAXTextFieldRole, selection: NSRange(location: 2, length: 0))
+        tree.set(kAXFocusedUIElementAttribute, on: tree.app, to: search)
+        tree.set(kAXValueAttribute, on: search, to: "测试" as CFString)
+        let field = try #require(tree.input.learningField(in: tree.app, bundleIdentifier: "com.apple.Terminal",
+                                                         isFrontmost: { true }))
+        let snapshot = try field.snapshot().get()
+        #expect(snapshot.text == "测试")
+        #expect(snapshot.selection == NSRange(location: 2, length: 0))
+    }
+
+    @Test(arguments: [false, true])
+    func aRichTextEditorCanExposeOnlyItsEditingCapability(reportsEditable: Bool) throws {
+        let tree = TextInputFocusFixture()
+        let editor = tree.element(role: kAXGroupRole,
+                                  writable: reportsEditable ? [] : [kAXSelectedTextAttribute])
+        if reportsEditable { tree.set(kAXIsEditableAttribute, on: editor, to: kCFBooleanTrue) }
+        tree.set(kAXFocusedUIElementAttribute, on: tree.app, to: editor)
+        let stillFocused = try #require(tree.input.captureFocus(in: tree.app))
+        #expect(stillFocused())
+        tree.set(kAXFocusedUIElementAttribute, on: tree.app, to: tree.element(role: kAXTextAreaRole))
+        #expect(!stillFocused())
+    }
+
+    @Test(arguments: ["AXWebArea", kAXLayoutAreaRole])
+    func aDocumentWithoutTextAttributesCanBeUsedWhileItsFocusAndInputStayUnchanged(role: String) throws {
+        let tree = TextInputFocusFixture()
+        let window = tree.element(role: kAXWindowRole)
+        let canvas = tree.element(role: role)
+        let otherCanvas = tree.element(role: role)
+        tree.set(kAXFocusedWindowAttribute, on: tree.app, to: window)
+        tree.set(kAXFocusedUIElementAttribute, on: window, to: canvas)
+        var activity: [UInt32] = [0]
+        var input = tree.input
+        input.inputActivity = { activity }
+
+        let target = try #require(input.captureDocumentFocus(in: tree.app))
+        #expect(target.sameTarget())
+        #expect(target.unchangedInput())
+        tree.set(kAXFocusedUIElementAttribute, on: window, to: otherCanvas)
+        #expect(!target.sameTarget())
+        tree.set(kAXFocusedUIElementAttribute, on: window, to: canvas)
+        activity = [1]
+        #expect(target.sameTarget())
+        #expect(!target.unchangedInput())
+
+        tree.set(kAXFocusedUIElementAttribute, on: tree.app, to: canvas)
+        tree.set(kAXFocusedWindowAttribute, on: tree.app, to: tree.element(role: kAXWindowRole))
+        #expect(!target.sameTarget())
+        tree.set(kAXIsEditableAttribute, on: canvas, to: kCFBooleanFalse)
+        #expect(input.captureDocumentFocus(in: tree.app) == nil)
+    }
+
     @Test(arguments: [false, true])
     func aFocusedWindowCanReportTheRealTextInput(appReportsWindowAsFocus: Bool) throws {
         let tree = TextInputFocusFixture()
@@ -178,7 +398,12 @@ final class TextInputFocusFixture {
     private var writableAttributes: [AXUIElement: Set<String>] = [:]
 
     var input: SystemTextInput {
-        SystemTextInput(attribute: { self.attributes[$1]?[$0] },
+        SystemTextInput(readAttribute: { name, element in
+            guard let value = self.attributes[element]?[name] else {
+                return .init(status: .attributeUnsupported, value: nil)
+            }
+            return .init(status: .success, value: value)
+        },
                         isSettable: { self.writableAttributes[$1]?.contains($0) == true })
     }
 

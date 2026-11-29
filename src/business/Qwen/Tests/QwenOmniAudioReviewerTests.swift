@@ -4,6 +4,38 @@ import Testing
 @testable import SpeechInput
 
 struct QwenOmniAudioReviewerTests {
+    @Test(arguments: [true, false])
+    func givesOmniBothLanguagesAndUsesItsChoiceInPlace(isTechnicalContext: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let engine = root.appending(path: "engine")
+        let model = root.appending(path: "model.gguf")
+        let projector = root.appending(path: "audio.gguf")
+        let draft = isTechnicalContext ? "那什么时机做地府呢？" : "这款游戏里有地府入口。"
+        let expected = isTechnicalContext ? "那什么时机做diff呢？" : draft
+        let annotated = draft.replacingOccurrences(of: "地府", with: "〔diff／地府〕")
+        let context = isTechnicalContext ? "代码 差异 diff 评测" : "游戏 关卡 diff 地府"
+        try Data().write(to: model)
+        try Data().write(to: projector)
+        try """
+        #!/bin/bash
+        set -eu
+        while [[ "$1" != --file ]]; do shift; done
+        grep -Fq '"transcript":"\(annotated)"' "$2"
+        grep -Fq '"pronunciationMatches":{"地府":["diff"]}' "$2"
+        grep -Fq '〔diff／地府〕' "$2"
+        grep -Fq '仅在录音和本句都支持英文术语时' "$2"
+        printf '%s\\n' '{"transcript":"\(expected)"}'
+        """.write(to: engine, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: engine.path)
+        let reviewer = QwenOmniAudioReviewer(configuration: .init(executable: engine, model: model, projector: projector),
+                                             temporaryDirectory: root)
+        let request = AudioReviewRequest(audio: try AudioClip(samples: [2000, -2000]), transcript: draft, applicationContext: context)
+
+        #expect(try await reviewer.review(request) == expected)
+    }
+
     @Test(arguments: [true, false], [Int32(0), 7])
     func givesLocalEngineTheAudioDraftAndLogsOnlyReviewMetadata(hasApplication: Bool, exitCode: Int32) async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

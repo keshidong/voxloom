@@ -5,6 +5,34 @@ import Testing
 @testable import SpeechInput
 
 @MainActor struct DictationSessionTests {
+    enum RecordingEnd: CaseIterable { case release, cancel, shutdown }
+
+    @Test(arguments: RecordingEnd.allCases)
+    func releasesAudioReviewActivityWhenRecordingEndsWithoutSpeech(end: RecordingEnd) async throws {
+        let capture = DraftCapture()
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        let reviewer = DraftAudioReviewer(gate: gate.stream)
+        let session = DictationSession(live: LiveSpeechSession(capture: capture), audioReviewer: reviewer)
+        session.start(recognizer: DraftRecognizer())
+        try await waitUntil { capture.sink != nil }
+
+        switch end {
+        case .release:
+            session.stop()
+            try await waitUntil { session.state.live.phase == .idle }
+        case .cancel:
+            session.cancel()
+            try await waitUntil { session.state.live.phase == .idle }
+        case .shutdown:
+            break
+        }
+
+        await session.shutdown()
+        #expect(await reviewer.recordingActivity == [true, false])
+        #expect(await reviewer.requests.isEmpty)
+    }
+
     @Test func cancellingAudioReviewKeepsTheASRDraftAndIgnoresTheResult() async throws {
         let capture = DraftCapture()
         let gate = AsyncStream<Void>.makeStream()
@@ -37,6 +65,35 @@ import Testing
         session.confirm()
         await session.shutdown()
         #expect(session.state.confirmedText == "去公园。")
+    }
+
+    @Test func automaticInsertionWaitsForOmniToReviewTheMicrophoneTail() async throws {
+        let capture = DraftCapture()
+        capture.releaseTailDelay = .milliseconds(150)
+        let clock = HistoricalScheduler(initialClock: Date(timeIntervalSince1970: 0))
+        let gate = AsyncStream<Void>.makeStream()
+        gate.continuation.finish()
+        let reviewer = DraftAudioReviewer(gate: gate.stream)
+        let live = LiveSpeechSession(capture: capture, scheduler: clock)
+        let session = DictationSession(live: live, audioReviewer: reviewer)
+        session.start(recognizer: DraftRecognizer())
+        try await waitUntil { capture.sink != nil }
+        let first: [Int16] = [1000, -1000]
+        let last: [Int16] = [2000, -2000]
+        capture.sink?(first)
+        try await waitUntil { session.state.live.samples == first }
+
+        session.stopForAutomaticInsertion()
+        capture.sink?(last)
+        try await waitUntil { session.state.live.samples == first + last }
+        #expect(!session.state.isReadyForAutomaticInsertion)
+        #expect(await reviewer.requests.isEmpty)
+
+        clock.advanceTo(clock.clock.addingTimeInterval(0.15))
+        try await waitUntil { session.state.isReadyForAutomaticInsertion }
+        #expect(await reviewer.requests.map { $0.audio.samples } == [first + last])
+        #expect(session.state.text == "去公园！")
+        await session.shutdown()
     }
 
     @Test(arguments: [nil, .timedOut, .invalidResult] as [CorrectionError?])
@@ -169,6 +226,24 @@ import Testing
         await session.shutdown()
     }
 
+    @Test func commaSeparatedVocabularyKeepsCompletePhrasesForRecognitionAndCorrection() async throws {
+        let capture = DraftCapture()
+        let recognizer = ContextRecordingRecognizer()
+        let corrector = DraftCorrector()
+        let session = DictationSession(live: LiveSpeechSession(capture: capture), recognitionPromptByteLimit: 24)
+        session.setCorrector(corrector, vocabulary: "")
+        session.start(recognizer: recognizer, options: .init(context: " Core Audio ， 飞书文档, Voice Input 、 "))
+        try await waitUntil { capture.sink != nil }
+        capture.sink?([1000, -1000])
+        try await waitUntil { session.state.live.samples.count == 2 }
+        session.stopForAutomaticInsertion()
+        try await waitUntil { session.state.isReadyForAutomaticInsertion }
+
+        #expect(await recognizer.options.first?.context == "Core Audio, 飞书文档")
+        #expect(await corrector.requests == [.init(text: "去公园。", vocabulary: "Core Audio, 飞书文档, Voice Input")])
+        await session.shutdown()
+    }
+
     @Test func releasingFnLetsTheInFlightEditFinishBeforeTakingTheLatestSnapshot() async throws {
         let clock = HistoricalScheduler(initialClock: Date(timeIntervalSince1970: 0))
         let capture = DraftCapture()
@@ -291,6 +366,7 @@ import Testing
 
 @MainActor private final class DraftCapture: AudioCapturing {
     var sink: (@Sendable ([Int16]) -> Void)?
+    var releaseTailDelay: DispatchTimeInterval?
     func requestAccess() async throws {}
     func start(samples: @escaping @Sendable ([Int16]) -> Void, ended: @escaping @Sendable (String?) -> Void) throws {
         sink = samples
@@ -373,11 +449,16 @@ private actor DraftAudioReviewer: AudioReviewing {
     let failure: CorrectionError?
     let started: AsyncStream<AudioReviewRequest>.Continuation?
     var requests: [AudioReviewRequest] = []
+    var recordingActivity: [Bool] = []
 
     init(gate: AsyncStream<Void>, failure: CorrectionError? = nil, started: AsyncStream<AudioReviewRequest>.Continuation? = nil) {
         self.gate = gate
         self.failure = failure
         self.started = started
+    }
+
+    func setRecordingActive(_ active: Bool, sessionID: UUID) {
+        recordingActivity.append(active)
     }
 
     func review(_ request: AudioReviewRequest) async throws -> String {

@@ -16,6 +16,7 @@ private let noiseFixtures = ProcessInfo.processInfo.environment["VOXLOOM_QWEN_NO
 private let roomToneFixtures = ProcessInfo.processInfo.environment["VOXLOOM_QWEN_ROOM_TONE_FIXTURES"]
 private let shortAcknowledgement = ProcessInfo.processInfo.environment["VOXLOOM_QWEN_SHORT_ACK_WAV"]
 private let formatFixtures = ProcessInfo.processInfo.environment["VOXLOOM_QWEN_FORMAT_FIXTURES"]
+private let numberFixtures = ProcessInfo.processInfo.environment["VOXLOOM_QWEN_NUMBER_FIXTURES"]
 private let voiceActivity = QwenVoiceActivityConfiguration(
     executable: bundleResources?.appendingPathComponent("vad-speech-segments")
         ?? root.appendingPathComponent(".runtime/whisper-build/bin/vad-speech-segments"),
@@ -30,15 +31,29 @@ private let hasVoiceActivity = FileManager.default.isExecutableFile(atPath: voic
     @Test(.enabled(if: formatFixtures != nil))
     func realQwenASRFormatsClearIdentifiersAndDecimalsWithoutReview() async throws {
         let fixtures = URL(fileURLWithPath: try #require(formatFixtures))
-        let recognizer = QwenASRRecognizer(configuration: .init(executable: asrExecutable, model: asrModel))
-        let examples = [
+        try await expectFormattedTranscripts(in: fixtures, examples: [
             ("labeled.wav", ["编号是00bc987"]),
             ("decimal.wav", ["耗时1.84秒"]),
             ("decimal-zero.wav", ["耗时1.80秒"]),
             ("length.wav", ["1.8厘米", "1.9米"]),
             ("weight.wav", ["2.9千克", "1.9斤"]),
             ("prose.wav", ["B方案，下午三点开会"]),
-        ]
+        ])
+    }
+
+    @Test(.enabled(if: numberFixtures != nil))
+    func realQwenASRFormatsSpokenNumbersWithoutReview() async throws {
+        let fixtures = URL(fileURLWithPath: try #require(numberFixtures))
+        try await expectFormattedTranscripts(in: fixtures, examples: [
+            ("date.wav", ["2026年3月18"]),
+            ("hash.wav", ["#23"]),
+            ("quantity.wav", ["178个苹果"]),
+            ("percent.wav", ["45%"]),
+        ])
+    }
+
+    private func expectFormattedTranscripts(in fixtures: URL, examples: [(String, [String])]) async throws {
+        let recognizer = QwenASRRecognizer(configuration: .init(executable: asrExecutable, model: asrModel))
         do {
             for (filename, expected) in examples {
                 let audio = try WAVCodec.decode(Data(contentsOf: fixtures.appending(path: filename)))

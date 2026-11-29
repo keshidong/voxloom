@@ -30,8 +30,10 @@ public struct DictationState: Sendable, Equatable {
     private let recognitionPromptByteLimit: Int?
     private let audioReviewer: (any AudioReviewing)?
     private let application: DictationApplication?
+    private let recordingID = UUID()
     private var applicationContext: Task<String, Never>?
     private var audioPreparation: Task<Void, Never>?
+    private var audioRecordingActivity: Task<Void, Never>?
     private let bag = DisposeBag()
     private let correctionObservation = SerialDisposable()
     private let finalCorrectionTimer = SerialDisposable()
@@ -76,6 +78,12 @@ public struct DictationState: Sendable, Equatable {
 
     public func start(recognizer: any SpeechRecognizer, options: RecognitionOptions = .init()) {
         guard state.phase == .editing else { return }
+        if let limit = recognitionPromptByteLimit, let hints = DictationVocabularyList(options.context) {
+            vocabulary = hints.formatted()
+            live.start(recognizer: recognizer,
+                       options: .init(language: options.language, context: hints.formatted(byteLimit: limit)))
+            return
+        }
         vocabulary = options.context
         let recognitionOptions = recognitionPromptByteLimit.map { limit in
             RecognitionOptions(language: options.language, context: Self.boundedVocabulary(options.context, byteLimit: limit))
@@ -96,7 +104,7 @@ public struct DictationState: Sendable, Equatable {
         return vocabulary.joined(separator: " ")
     }
 
-    public func stop() { live.stop() }
+    public func stop(collectingTail: Bool = true) { live.stop(collectingTail: collectingTail) }
 
     /// Stops capture and waits for the configured correction before automatic insertion.
     public func stopForAutomaticInsertion() {
@@ -150,7 +158,7 @@ public struct DictationState: Sendable, Equatable {
         switch live.state.phase {
         case .idle: state.phase = .confirmed
         case .authorizing: live.cancel()
-        case .recording: live.stop()
+        case .recording: live.stop(collectingTail: false)
         case .finishing: break
         }
         publish()
@@ -188,6 +196,8 @@ public struct DictationState: Sendable, Equatable {
         await live.shutdown()
         await audioPreparation?.value
         await audioReview?.value
+        if state.live.phase != .idle { updateAudioRecordingActivity(false) }
+        await audioRecordingActivity?.value
         await correction?.shutdown()
     }
 
@@ -204,8 +214,11 @@ public struct DictationState: Sendable, Equatable {
 
     private func receive(_ liveState: LiveState) {
         let changed = state.live.text != liveState.text
-        let finished = state.live.phase != .idle && liveState.phase == .idle && state.live.session == liveState.session
+        let wasActive = state.live.phase != .idle
+        let isActive = liveState.phase != .idle
+        let finished = wasActive && !isActive && state.live.session == liveState.session
         state.live = liveState
+        if wasActive != isActive { updateAudioRecordingActivity(isActive) }
         if let cancelled = cancellingRecording {
             if liveState.session != cancelled, liveState.phase == .idle, liveState.samples.isEmpty {
                 cancellingRecording = nil
@@ -228,6 +241,15 @@ public struct DictationState: Sendable, Equatable {
             prepareAutomaticInsertion()
         }
         publish()
+    }
+
+    private func updateAudioRecordingActivity(_ active: Bool) {
+        guard let audioReviewer else { return }
+        let previous = audioRecordingActivity
+        audioRecordingActivity = Task { [recordingID] in
+            await previous?.value
+            await audioReviewer.setRecordingActive(active, sessionID: recordingID)
+        }
     }
 
     private func receive(_ status: CorrectionStatus) {

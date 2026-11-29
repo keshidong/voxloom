@@ -78,9 +78,56 @@ struct QwenASRRecognizerTests {
         ["Build 二十已替换 Build 十九。", "Build 20已替换 Build 19。"],
         ["build一百零七通过了，BUILD 两百还在测试。", "build 107通过了，BUILD 200还在测试。"],
         ["Build 20通过了，十全十美。", "Build 20通过了，十全十美。"],
-        ["rebuild 二十次，下午三点开始。", "rebuild 二十次，下午三点开始。"],
+        ["rebuild 二十，下午三点开始。", "rebuild 二十，下午三点开始。"],
     ])
     func formatsSpokenBuildNumbersBeforeReturningTheASRTranscript(example: [String]) async throws {
+        let result = try await formattedTranscript(from: example[0])
+        #expect(result.text == example[1])
+    }
+
+    @Test(arguments: [
+        ["日期是二零二六年三月十八号。", "日期是2026年3月18号。"],
+        ["二〇二五年十二月二十一日和三月十八号。", "2025年12月21日和3月18号。"],
+        ["二零二六年 3月 十八日，二零二七年一月。", "2026年3月18日，2027年1月。"],
+        ["一年四季都开放，正月初一休息。", "一年四季都开放，正月初一休息。"],
+    ])
+    func formatsCalendarDatesBeforeReturningTheASRTranscript(example: [String]) async throws {
+        let result = try await formattedTranscript(from: example[0])
+        #expect(result.text == example[1])
+    }
+
+    @Test(arguments: [
+        ["请看井号二三。", "请看#23。"],
+        ["井號 零 二 三，接着是井号二十三。", "#023，接着是#23。"],
+        ["这条是＃０２３，下一条是井号 24。", "这条是#023，下一条是#24。"],
+        ["按下井号键，再打开 #资料。", "按下井号键，再打开 #资料。"],
+    ])
+    func formatsSpokenHashNumbersBeforeReturningTheASRTranscript(example: [String]) async throws {
+        let result = try await formattedTranscript(from: example[0])
+        #expect(result.text == example[1])
+    }
+
+    @Test(arguments: [
+        ["完成了百分之四十五。", "完成了45%。"],
+        ["增长百分之四十五点二五，最高百分之一百零二。", "增长45.25%，最高102%。"],
+        ["变化是负百分之零点五，完成度百分之百。", "变化是-0.5%，完成度100%。"],
+        ["大概百分之四五，还不知道百分之几。", "大概百分之四五，还不知道百分之几。"],
+    ])
+    func formatsSpokenPercentagesBeforeReturningTheASRTranscript(example: [String]) async throws {
+        let result = try await formattedTranscript(from: example[0])
+        #expect(result.text == example[1])
+    }
+
+    @Test(arguments: [
+        ["一百七十八个苹果，三个梨。", "178个苹果，3个梨。"],
+        ["两本书五十元，一百二十八块钱。", "2本书50元，128块钱。"],
+        ["重一公斤，长十二海里，等了二十分钟。", "重1公斤，长12海里，等了20分钟。"],
+        ["读第一章的第一百七十八页。", "读第1章的第178页。"],
+        ["来了二百零三人，准备一万两千三百四十五件。", "来了203人，准备12345件。"],
+        ["三四个苹果，两三百人，一个人，一本正经，三人行。", "三四个苹果，两三百人，一个人，一本正经，三人行。"],
+        ["下午九点二十分开会，耗时一点八十秒。", "下午九点二十分开会，耗时一点八十秒。"],
+    ])
+    func formatsSpokenQuantitiesBeforeReturningTheASRTranscript(example: [String]) async throws {
         let result = try await formattedTranscript(from: example[0])
         #expect(result.text == example[1])
     }
