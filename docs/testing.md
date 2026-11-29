@@ -80,6 +80,8 @@ ASCEND 公开会话语料有 12,314 段，其中 12,223 段有可评分的参考
 
 仓库内有固定的 54 段 ASCEND test 音频，每种语言组各 18 段。全量音频约 1.2 GB，按固定来源版本和哈希下载。GitHub Actions 的 PR 检查与 DMG 打包分别运行本地 Qwen ASR 和 VAD，打包检查直接使用从 DMG 挂载的运行资源与模型清单。修改评测或打包工作流的 PR 也会执行打包检查。托管 runner 按中文 CER、英文 WER、中英混说 MER 和空转录数量与固定基线比较，同时上传逐段得分、耗时及 p50/p95。首次托管 DMG 复测的精度与基线一致，p95 为 10.18 秒。本机延迟门槛用于本机复测和固定专用 runner 的同机比较。初始基线在 Apple M2 Pro 上生成，同机使用发布配置 DMG 复测时，普通话 CER 为 13.18%、英语 WER 为 18.27%、中英混说 MER 为 10.28%，ASR p95 为 0.45 秒。
 
+带上下文回归在评分前沿用 Qwen ASR 的数字格式处理，同一数值的中文数字和阿拉伯数字写法等价。错误数值仍计为错误。ASR 数字格式用例单独检查用户实际看到的写法。
+
 ```bash
 work="$PWD/.build/context-eval"
 python3 -B scripts/transcription-eval/context_corpus.py smoke "$work"

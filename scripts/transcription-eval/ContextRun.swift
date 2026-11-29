@@ -131,10 +131,11 @@ struct ContextRun {
             reviewSeconds = elapsedSeconds(since: reviewStart)
         }
         let identity = [clip.audioSHA256, clip.reference, clip.context].joined(separator: "\u{0}")
+        let reference = QwenASRTextFormat.normalized(clip.reference)
         return Observation(id: clip.id, group: clip.group, split: clip.split,
             inputSHA256: SHA256.hash(data: Data(identity.utf8)).description,
-            asrScore: ASRAccuracy.score(reference: clip.reference, hypothesis: asr, group: clip.group),
-            finalScore: ASRAccuracy.score(reference: clip.reference, hypothesis: final, group: clip.group),
+            asrScore: ASRAccuracy.score(reference: reference, hypothesis: asr, group: clip.group),
+            finalScore: ASRAccuracy.score(reference: reference, hypothesis: QwenASRTextFormat.normalized(final), group: clip.group),
             asrSeconds: asrSeconds, reviewSeconds: reviewSeconds,
             audioSeconds: Double(audio.samples.count) / Double(AudioClip.sampleRate), empty: empty, failure: failure)
     }

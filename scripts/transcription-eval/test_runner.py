@@ -105,6 +105,26 @@ printf '%s\\n' '{"transcript":"hello world"}'
         self.assertEqual(second["failure"], "review: engineFailed(7)")
         self.assertEqual(second["finalScore"], second["asrScore"])
 
+    def test_context_scoring_ignores_numeric_spelling_but_scores_wrong_values(self):
+        manifest = json.loads(self.manifest.read_text())
+        clip = manifest["clips"][0]
+        clip.update(group="zh", reference="有四个人，完成了百分之四十五",
+                    context="统计结果", audioSHA256="fixture", split="test")
+        manifest["clips"].append(dict(clip, id="two", reference="有五个人，完成了百分之三十五"))
+        self.manifest.write_text(json.dumps(manifest))
+        self.write_executable("qwen-asr-runtime/qwen-asr", """\
+printf '%s\\n' '{"ready":true}'
+while IFS= read -r request; do
+  printf '%s\\n' '{"text":"有4个人，完成了45%","language":"zh"}'
+done
+""")
+
+        run = self.evaluate("context-asr", self.manifest, self.asr_report)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        first, second = json.loads(self.asr_report.read_text())["observations"]
+        self.assertEqual(first["asrScore"]["edits"], 0)
+        self.assertEqual(second["asrScore"]["edits"], 2)
+
     def test_asr_scores_each_model_against_the_same_reference(self):
         run = self.evaluate("asr", self.manifest, self.asr_report)
         self.assertEqual(run.returncode, 0, run.stderr)
