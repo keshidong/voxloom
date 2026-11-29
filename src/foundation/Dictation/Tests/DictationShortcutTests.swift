@@ -2,39 +2,29 @@ import SpeechFoundation
 import Testing
 
 struct DictationShortcutTests {
-    @Test func functionHoldStartsAndReleasesOnceWithDoubleTapForDraft() {
+    @Test func functionHoldStartsAndReleasesOnce() {
         var key = FunctionKeyGesture()
         #expect(key.press() == true)
         #expect(key.press() == false)
         #expect(key.reachHoldThreshold() == .start)
         #expect(key.reachHoldThreshold() == nil)
-        #expect(key.release(at: 1, canConfirm: true) == .stop)
-        #expect(key.release(at: 1.1, canConfirm: true) == nil)
-
-        #expect(key.press() == true)
-        #expect(key.release(at: 2, canConfirm: true) == nil)
-        #expect(key.press() == true)
-        #expect(key.release(at: 2.2, canConfirm: true) == .confirm)
-        #expect(key.reachHoldThreshold() == nil)
+        #expect(key.release() == .stop)
+        #expect(key.release() == nil)
     }
 
-    @Test func interruptedOrExpiredFunctionTapsCannotStartOrConfirm() {
+    @Test func releasingOrInterruptingBeforeTheHoldPreventsALateStart() {
         var key = FunctionKeyGesture()
         #expect(key.press() == true)
-        #expect(key.release(at: 0, canConfirm: false) == nil)
-        #expect(key.press() == true)
-        #expect(key.release(at: 0.2, canConfirm: true) == nil)
-        #expect(key.press() == true)
-        #expect(key.release(at: 0.6, canConfirm: true) == nil)
+        #expect(key.release() == nil)
+        #expect(key.reachHoldThreshold() == nil)
         #expect(key.press() == true)
         #expect(key.interrupt() == nil)
         #expect(key.reachHoldThreshold() == nil)
-        #expect(key.press() == true)
-        #expect(key.release(at: 0.7, canConfirm: true) == nil)
+
         #expect(key.press() == true)
         #expect(key.reachHoldThreshold() == .start)
         #expect(key.interrupt() == .interrupted)
-        #expect(key.release(at: 0.9, canConfirm: true) == nil)
+        #expect(key.release() == nil)
         #expect(key.interrupt() == nil)
     }
 

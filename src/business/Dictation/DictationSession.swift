@@ -98,7 +98,7 @@ public struct DictationState: Sendable, Equatable {
         return vocabulary.joined(separator: " ")
     }
 
-    public func stop() { live.stop() }
+    public func stop(collectingTail: Bool = true) { live.stop(collectingTail: collectingTail) }
 
     /// Stops capture and waits for the configured correction before automatic insertion.
     public func stopForAutomaticInsertion() {
@@ -152,7 +152,7 @@ public struct DictationState: Sendable, Equatable {
         switch live.state.phase {
         case .idle: state.phase = .confirmed
         case .authorizing: live.cancel()
-        case .recording: live.stop()
+        case .recording: live.stop(collectingTail: false)
         case .finishing: break
         }
         publish()

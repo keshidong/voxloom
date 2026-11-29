@@ -37,7 +37,7 @@ import SpeechFoundation
     private let makeMonitor: (DictationKeyInput) -> DictationKeyMonitor
     private let keyScheduler: any SchedulerType
     private let replyToQuit: (Bool) -> Void
-    private lazy var input = DictationKeyInput(scheduler: keyScheduler, canConfirm: { [weak self] in self?.flow.canInsert == true },
+    private lazy var input = DictationKeyInput(scheduler: keyScheduler,
         recordingShortcut: { [weak self] shortcut in
             guard let self else { return false }
             switch shortcut {
@@ -46,7 +46,7 @@ import SpeechFoundation
             }
         },
         action: { [weak self] event in self?.receive(event) })
-    private lazy var mouseInput = DictationKeyInput(scheduler: keyScheduler, canConfirm: { false },
+    private lazy var mouseInput = DictationKeyInput(scheduler: keyScheduler,
         action: { [weak self] event in self?.receive(event, from: .mouse) })
     private var monitor: DictationKeyMonitor?
     private var availability = DictationAvailability()
@@ -237,8 +237,8 @@ import SpeechFoundation
     }
 
     private func wireControls() {
-        overlay.holdToTalk.onPressChanged = { [weak self] down, timestamp in
-            self?.mouseInput.changed(down: down, at: timestamp)
+        overlay.holdToTalk.onPressChanged = { [weak self] down in
+            self?.mouseInput.changed(down: down, waitsForHold: true)
         }
         overlay.holdToTalk.onCancelPress = { [weak self] in self?.mouseInput.interrupt() }
         for (control, selector) in [
@@ -465,7 +465,7 @@ import SpeechFoundation
             }
             if flow.canStart { enrollment.stopPlayback() }
         }
-        if event == .confirm || (event == .start && flow.canStart) { overlay.finishKeyboardEdit() }
+        if event == .start, flow.canStart { overlay.finishKeyboardEdit() }
         flow.handle(event, from: source)
         if event == .start, source == .keyboard { overlay.show(in: NSScreen.main?.visibleFrame) }
     }
@@ -478,7 +478,10 @@ import SpeechFoundation
         activate()
     }
 
-    @objc private func insertDraft() { receive(.confirm) }
+    @objc private func insertDraft() {
+        overlay.finishKeyboardEdit()
+        flow.insertDraft()
+    }
     @objc private func clearDraft() { flow.clearOrCancel() }
 
     @objc private func copyDraft() {

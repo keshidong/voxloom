@@ -35,7 +35,7 @@ Voxloom uses ad hoc signing and has no Apple notarization. If Accessibility stop
 
 | Action | Controls |
 | --- | --- |
-| Insert directly | Place the cursor at the insertion point, hold **Fn** to speak, then release. Voxloom requests a paste once it verifies that the original field or document canvas is still focused. |
+| Insert directly | Place the cursor at the insertion point. Press **Fn** to start recording. After release, Voxloom captures about 150 ms more audio to retain the end of the utterance. It requests a paste once it verifies that the original field or document canvas is still focused. |
 | Edit before inserting | Press **E** while holding **Fn**. Release to open the draft. In the draft window, press **Enter** to insert or **Shift+Enter** for a new line. |
 | Cancel the recording | Press **Esc** while holding **Fn**. |
 

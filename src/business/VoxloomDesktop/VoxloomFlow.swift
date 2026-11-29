@@ -98,7 +98,6 @@ import SpeechInput
             begin(capture(), from: source)
         case .stop: stopRecording(from: source, automatic: true)
         case .interrupted: stopRecording(from: source, automatic: false)
-        case .confirm: insertDraft()
         }
     }
 
@@ -283,10 +282,10 @@ import SpeechInput
         }
         startup?.cancel()
         if opensEditor { onOpenDraft?() }
-        session.stop()
+        session.stop(collectingTail: automatic)
     }
 
-    private func insertDraft() {
+    func insertDraft() {
         guard canInsert, let session else { return }
         pendingReturnTarget = nil
         do {

@@ -19,6 +19,7 @@ import Foundation
     }
 
     public private(set) var sourceDescription = "系统默认麦克风"
+    public var releaseTailDelay: DispatchTimeInterval? { .milliseconds(150) }
     private var engine: AVAudioEngine?
     private var configurationObserver: (any NSObjectProtocol)?
     private var tappedInput: AVAudioNode?

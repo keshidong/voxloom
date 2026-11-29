@@ -75,9 +75,8 @@ import Testing
         #expect(inserted == nil)
         if overlapsShortcut {
             let input = try #require(keyboard)
-            input.changed(down: true, at: 0.6)
-            clock.advanceTo(clock.clock.addingTimeInterval(0.2))
-            input.changed(down: false, at: 0.8)
+            input.changed(down: true)
+            input.changed(down: false)
             capture.receive?([5000, -5000])
             while app.flow.state?.live.samples.count != 4 && !app.flow.canStart && ContinuousClock.now < deadline {
                 await Task.yield()
@@ -281,13 +280,12 @@ import Testing
         }
         let key = try #require(keys)
         #expect(!app.overlay.enableMicrophone.isHiddenOrHasHiddenAncestor)
-        key.changed(down: true, at: 0)
-        clock.advanceTo(clock.clock.addingTimeInterval(0.2))
+        key.changed(down: true)
         let promptsForMicrophone = app.overlay.status.stringValue == "等待麦克风授权"
         #expect(promptsForMicrophone)
         #expect(app.flow.canStart)
         #expect(capture.receive == nil)
-        key.changed(down: false, at: 0.3)
+        key.changed(down: false)
         if promptsForMicrophone {
             var requests = requested.stream.makeAsyncIterator()
             _ = await requests.next()
@@ -312,29 +310,25 @@ import Testing
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: "onboarding.accessibilityAcknowledged")
         let capture = FlowCapture()
-        let clock = HistoricalScheduler(initialClock: Date(timeIntervalSince1970: 0))
         var keys: DictationKeyInput?
         let app = VoxloomCoordinator(root: FileManager.default.temporaryDirectory, defaults: defaults,
             recognizer: { _ in SampleRecognizer() }, capture: { capture }, activate: {},
             permissions: .init(isTrusted: { false }, canPostEvents: { false }, microphoneAuthorization: { .authorized }),
             makeMonitor: { input in
-                let simulated = DictationKeyInput(scheduler: clock, canConfirm: input.canConfirm, action: input.action)
-                keys = simulated
-                return DictationKeyMonitor(input: simulated, isTrusted: { false })
+                keys = input
+                return DictationKeyMonitor(input: input, isTrusted: { false })
             })
         app.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
         defer { app.overlay.panel.orderOut(nil) }
         #expect(!app.overlay.enableAccessibility.isHiddenOrHasHiddenAncestor)
         #expect(!app.overlay.deferAccessibility.isHiddenOrHasHiddenAncestor)
         let key = try #require(keys)
-        key.changed(down: true, at: 0)
-        clock.advanceTo(clock.clock.addingTimeInterval(0.2))
+        key.changed(down: true)
         #expect(app.flow.canStart)
         #expect(capture.receive == nil)
-        key.changed(down: false, at: 0.3)
+        key.changed(down: false)
         app.overlay.deferAccessibility.performClick(nil)
-        key.changed(down: true, at: 1)
-        clock.advanceTo(clock.clock.addingTimeInterval(0.2))
+        key.changed(down: true)
         #expect(!app.flow.canStart)
         await app.stop()
     }
@@ -722,7 +716,6 @@ import Testing
         defer { defaults.removePersistentDomain(forName: domain) }
         DictationSettings().save(to: defaults)
         let capture = FlowCapture()
-        let clock = HistoricalScheduler(initialClock: Date(timeIntervalSince1970: 0))
         var input: DictationKeyInput?
         let editor = NSTextView()
         editor.string = "请替换旧词。"
@@ -749,15 +742,13 @@ import Testing
             recognizer: { _ in SampleRecognizer(text: transcript) }, capture: { capture }, insertion: insertion,
             activate: {}, permissions: .init(isTrusted: { true }, canPostEvents: { true },
                 microphoneAuthorization: { .authorized }), makeMonitor: { key in
-                let simulated = DictationKeyInput(scheduler: clock, canConfirm: key.canConfirm, action: key.action)
-                input = simulated
-                return DictationKeyMonitor(input: simulated, isTrusted: { false })
+                input = key
+                return DictationKeyMonitor(input: key, isTrusted: { false })
             })
         app.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
         defer { app.overlay.panel.orderOut(nil) }
         let key = try #require(input)
-        key.changed(down: true, at: 0)
-        clock.advanceTo(clock.clock.addingTimeInterval(0.2))
+        key.changed(down: true)
         let deadline = ContinuousClock.now.advanced(by: .seconds(2))
         while capture.receive == nil && ContinuousClock.now < deadline { await Task.yield() }
         try #require(capture.receive != nil)
@@ -765,7 +756,7 @@ import Testing
         while app.flow.state?.live.samples.count != 2 && ContinuousClock.now < deadline { await Task.yield() }
         try #require(app.flow.state?.live.samples.count == 2)
         #expect(editor.string == "请替换旧词。")
-        key.changed(down: false, at: 0.3)
+        key.changed(down: false)
         while !app.flow.didSendInsertion && ContinuousClock.now < deadline { await Task.yield() }
         let fullyInserted = editor.string == "请替换\(transcript)。"
         #expect(fullyInserted)

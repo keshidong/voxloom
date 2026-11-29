@@ -196,12 +196,12 @@ import Testing
         flow.edit("已改草稿", basedOn: "语音草稿")
 
         field = 2
-        flow.handle(.confirm)
+        flow.insertDraft()
         #expect(posted.isEmpty)
         #expect(flow.notice == InsertionError.targetChanged.localizedDescription)
         #expect(flow.state?.phase == .editing)
         field = 1
-        flow.handle(.confirm)
+        flow.insertDraft()
         #expect(posted == ["已改草稿"])
         await flow.shutdown()
     }
@@ -221,7 +221,7 @@ import Testing
         try await reaches { flow.canStart }
         #expect(posted.isEmpty)
 
-        flow.handle(.confirm)
+        flow.insertDraft()
         #expect(posted == ["语音草稿"])
         await flow.shutdown()
     }
@@ -242,7 +242,7 @@ import Testing
         #expect(!flow.confirmSavedDraftWithReturn())
         #expect(posted.isEmpty)
         #expect(flow.state?.text == "语音草稿")
-        flow.handle(.confirm)
+        flow.insertDraft()
         #expect(posted == ["语音草稿"])
         await flow.shutdown()
     }
@@ -297,9 +297,9 @@ import Testing
         #expect(flow.state?.text == "语音草稿")
         #expect(models == [.whisperTiny])
         flow.edit("已改草稿", basedOn: "语音草稿")
-        flow.handle(.confirm)
+        flow.insertDraft()
         #expect(inserted == ["已改草稿"])
-        flow.handle(.confirm)
+        flow.insertDraft()
         #expect(inserted.count == 1)
         await flow.shutdown()
     }
@@ -334,7 +334,7 @@ import Testing
         flow.clearOrCancel()
         try await reaches { capture.receive == nil && flow.canStart }
         #expect(flow.state?.text == combined)
-        flow.handle(.confirm)
+        flow.insertDraft()
         #expect(posted == [combined])
         try await recordOneSegment()
         #expect(flow.state?.text == "语音草稿")
