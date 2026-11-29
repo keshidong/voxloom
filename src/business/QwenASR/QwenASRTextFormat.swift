@@ -11,10 +11,26 @@ enum QwenASRTextFormat {
         pattern: "\\A\\s*([\(identifierCharacters)\\h]+?)\\s*[。．.!?！？]?\\s*\\z")
     private static let labeledIdentifier = try! NSRegularExpression(
         pattern: "(?:编号|验证码|序列号|邀请码|订单号|识别码)\\h*(?:是|为)?\\h*[:：]?\\h*([\(identifierCharacters)\\h]+)")
+    private static let hashNumber = try! NSRegularExpression(
+        pattern: "(?:井[号號]|[#＃])\\h*([\(integerCharacters)](?:\\h*[\(integerCharacters)])*)(?![\\p{Latin}\\p{N}_\(integerCharacters)]|[点點.．]\\h*[\(integerCharacters)])")
     private static let buildNumber = try! NSRegularExpression(
         pattern: "(?i)(?<![\\p{Latin}\\p{N}_])build(\\h*([\(chineseIntegerCharacters)]+))(?![\\p{Latin}\\p{N}_\(chineseIntegerCharacters)]|[点點.．]\\h*[\(integerCharacters)])")
+    private static let calendarDate = try! NSRegularExpression(
+        pattern: "(?<![\(integerCharacters)点點.．])(?:([\(digitCharacters)]{4})\\h*年\\h*)?([\(integerCharacters)]{1,3})\\h*月(?:\\h*([\(integerCharacters)]{1,3})\\h*([日号號]))?")
+    private static let percentage = try! NSRegularExpression(
+        pattern: "(?:([负負])\\h*)?百分之\\h*([\(integerCharacters)]+)(?:\\h*[点點.．]\\h*([\(digitCharacters)]+))?(?![\(integerCharacters)点點]|[.．]\\h*[\(integerCharacters)])")
     private static let decimal = try! NSRegularExpression(
         pattern: "(?<![A-Za-z\(integerCharacters)点點.．])([\(integerCharacters)]+)\\h*([点點.．])\\h*([\(digitCharacters)](?:\\h*[\(digitCharacters)])*)(?!\\h*[\(digitCharacters)点點]|[.．][\(integerCharacters)])(?:\\h+(?=\\p{Han}))?")
+    private static let measurementUnits = [
+        "毫秒", "微秒", "秒", "分钟", "分鐘", "小时", "小時",
+        "毫米", "厘米", "公分", "千米", "公里", "海里", "英里", "英寸", "英尺", "米",
+        "毫克", "千克", "公斤", "克", "斤", "吨", "噸", "磅", "盎司",
+        "毫升", "公升", "升", "毫瓦", "千瓦", "瓦", "千帕", "百帕", "帕", "分贝", "分貝",
+        "美元", "欧元", "歐元", "日元", "港币", "港幣", "英镑", "英鎊", "块钱", "塊錢", "元(?![组組素]|催化)",
+    ].joined(separator: "|")
+    private static let countClassifiers = "个個件台臺辆輛人名本张張只隻颗顆份套册冊家杯瓶袋箱盒次遍章节節集页頁条條题題届屆"
+    private static let quantity = try! NSRegularExpression(
+        pattern: "(?<![\\p{Latin}\(integerCharacters)点點.．#＃])(?:(第)\\h*)?(([\(integerCharacters)]+?)\\h*)(?=(\(measurementUnits)|[\(countClassifiers)]))")
     private static let timeOfDay = ["上午", "下午", "早上", "中午", "傍晚", "晚上", "凌晨", "清晨"]
     private static let ambiguousSpokenSuffix =
         "^(?:刻|十|[百千万萬亿億](?=\\h*[\(integerCharacters)])|分(?!贝|貝|钟|鐘|米|升|克))"
@@ -34,11 +50,16 @@ enum QwenASRTextFormat {
            let formatted = identifier(source.substring(with: match.range(at: 1)), hasLabel: false) {
             return formatted
         }
-        let buildNumbers = normalizingBuildNumbers(in: text)
+        let hashNumbers = replacingMatches(of: hashNumber, in: text, replacingGroup: 0) { match, source in
+            integer(source.substring(with: match.range(at: 1))).map { "#" + $0 }
+        }
+        let dates = normalizingCalendarDates(in: hashNumbers)
+        let buildNumbers = normalizingBuildNumbers(in: dates)
         let identifiers = replacingMatches(of: labeledIdentifier, in: buildNumbers, replacingGroup: 1) { match, source in
             identifier(source.substring(with: match.range(at: 1)), hasLabel: true)
         }
-        return replacingMatches(of: decimal, in: identifiers, replacingGroup: 0) { match, source in
+        let percentages = normalizingPercentages(in: identifiers)
+        let decimals = replacingMatches(of: decimal, in: percentages, replacingGroup: 0) { match, source in
             guard let whole = integer(source.substring(with: match.range(at: 1))),
                   let fraction = digits(source.substring(with: match.range(at: 3))) else { return nil }
             let separator = source.substring(with: match.range(at: 2))
@@ -50,6 +71,51 @@ enum QwenASRTextFormat {
                       !(whole == "1" && fraction == "1" && after.hasPrefix("滴")) else { return nil }
             }
             return whole + "." + fraction
+        }
+        return normalizingQuantities(in: decimals)
+    }
+
+    private static func normalizingQuantities(in text: String) -> String {
+        replacingMatches(of: quantity, in: text, replacingGroup: 2) { match, source in
+            let numeral = source.substring(with: match.range(at: 3))
+            let unit = source.substring(with: match.range(at: 4))
+            if match.range(at: 1).location == NSNotFound, countClassifiers.contains(unit), numeral.count == 1 {
+                // 一 can be an indefinite article, and single-digit 人 compounds can be nouns or idioms.
+                guard numeral != "一", unit != "人" else { return nil }
+            }
+            return cardinal(numeral)
+        }
+    }
+
+    private static func normalizingPercentages(in text: String) -> String {
+        replacingMatches(of: percentage, in: text, replacingGroup: 0) { match, source in
+            let whole = source.substring(with: match.range(at: 2))
+            guard let value = whole == "百" ? "100" : cardinal(whole) else { return nil }
+            let sign = match.range(at: 1).location == NSNotFound ? "" : "-"
+            let fraction = match.range(at: 3)
+            guard fraction.location != NSNotFound else { return sign + value + "%" }
+            return digits(source.substring(with: fraction)).map { sign + value + "." + $0 + "%" }
+        }
+    }
+
+    private static func normalizingCalendarDates(in text: String) -> String {
+        replacingMatches(of: calendarDate, in: text, replacingGroup: 0) { match, source in
+            let hasYear = match.range(at: 1).location != NSNotFound
+            let hasDay = match.range(at: 3).location != NSNotFound
+            guard hasYear || hasDay,
+                  let month = integer(source.substring(with: match.range(at: 2))),
+                  let monthValue = Int(month), (1...12).contains(monthValue) else { return nil }
+            var date = ""
+            if hasYear, let year = digits(source.substring(with: match.range(at: 1))) {
+                date += year + "年"
+            }
+            date += month + "月"
+            if hasDay {
+                guard let day = integer(source.substring(with: match.range(at: 3))),
+                      let dayValue = Int(day), (1...31).contains(dayValue) else { return nil }
+                date += day + source.substring(with: match.range(at: 4))
+            }
+            return date
         }
     }
 
@@ -104,6 +170,13 @@ enum QwenASRTextFormat {
               formatter.string(from: value)?.replacingOccurrences(of: "〇", with: "零") == canonical,
               value.stringValue.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
         return value.stringValue
+    }
+
+    private static func cardinal(_ text: String) -> String? {
+        // Adjacent spoken digits can be an approximation, such as 四五 (four or five).
+        if text.count > 1, text.contains(where: { chineseDigits[$0] != nil }),
+           !text.contains(where: chineseIntegerUnits.contains) { return nil }
+        return integer(text)
     }
 
     private static func replacingMatches(

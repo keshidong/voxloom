@@ -74,7 +74,7 @@ resources=Voxloom.app/Contents/Resources
   "$evaluation/open-correction/correction.json"
 ```
 
-## ASR 编号与小数格式验证
+## ASR 数字格式验证
 
 使用 macOS 的 Tingting 语音生成编号、带不同单位的小数和普通语句，在 Qwen-ASR 的公开转写接口直接验证输出。
 
@@ -88,6 +88,18 @@ say -v Tingting --file-format=WAVE --data-format=LEI16@16000 -o "$fixtures/lengt
 say -v Tingting --file-format=WAVE --data-format=LEI16@16000 -o "$fixtures/weight.wav" '两点九千克和一点九斤。'
 say -v Tingting --file-format=WAVE --data-format=LEI16@16000 -o "$fixtures/prose.wav" '公司选了 B 方案，下午三点开会。'
 VOXLOOM_QWEN_FORMAT_FIXTURES="$fixtures" bash scripts/swift-command.sh test --filter realQwenASRFormatsClearIdentifiersAndDecimalsWithoutReview
+```
+
+日期、井号编号、数量和百分比也使用合成语音经过 Qwen-ASR 公开接口验证。模块测试额外覆盖金额、量词和计量单位，以及易被误改的时间表达、概数和惯用语。
+
+```bash
+fixtures="$PWD/.build/number-format-audio"
+mkdir -p "$fixtures"
+say -v Tingting --file-format=WAVE --data-format=LEI16@16000 -o "$fixtures/date.wav" '日期是二零二六年三月十八号。'
+say -v Tingting --file-format=WAVE --data-format=LEI16@16000 -o "$fixtures/hash.wav" '请看井号二三。'
+say -v Tingting --file-format=WAVE --data-format=LEI16@16000 -o "$fixtures/quantity.wav" '一百七十八个苹果。'
+say -v Tingting --file-format=WAVE --data-format=LEI16@16000 -o "$fixtures/percent.wav" '目前完成了百分之四十五。'
+VOXLOOM_QWEN_NUMBER_FIXTURES="$fixtures" bash scripts/swift-command.sh test --filter realQwenASRFormatsSpokenNumbersWithoutReview
 ```
 
 ## Omni 真实模型验证
