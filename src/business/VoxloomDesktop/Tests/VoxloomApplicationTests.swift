@@ -667,9 +667,9 @@ import Testing
         defer { app.overlay.panel.orderOut(nil) }
         let deliver = try #require(tapped)
         func event(_ type: NSEvent.EventType, key: Int, flags: NSEvent.ModifierFlags = [],
-                   characters: String = "") throws -> NSEvent {
+                   characters: String = "", window: NSWindow? = nil) throws -> NSEvent {
             try #require(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags,
-                timestamp: 0, windowNumber: app.overlay.panel.windowNumber, context: nil, characters: characters,
+                timestamp: 0, windowNumber: (window ?? app.overlay.panel).windowNumber, context: nil, characters: characters,
                 charactersIgnoringModifiers: characters, isARepeat: false, keyCode: UInt16(key)))
         }
 
@@ -706,14 +706,16 @@ import Testing
 
         let editor = app.overlay.editor
         editor.insertText("已修改", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
-        editor.keyDown(with: try event(.keyDown, key: kVK_Return, characters: "\r"))
+        let draftWindow = try #require(editor.window)
+        try #require(draftWindow.makeFirstResponder(nil))
+        draftWindow.sendEvent(try event(.keyDown, key: kVK_Return, characters: "\r", window: draftWindow))
         #expect(pasted == ["已修改"])
         #expect(editor.isHiddenOrHasHiddenAncestor)
         await app.stop()
     }
 
-    @Test(arguments: [1, 200])
-    func releasingFnInsertsTheTranscriptionThroughTheDesktopCoordinator(repetitions: Int) async throws {
+    @Test(arguments: [1, 200], [false, true])
+    func releasingFnInsertsTheTranscriptionThroughTheDesktopCoordinator(repetitions: Int, documentSurface: Bool) async throws {
         _ = NSApplication.shared
         let domain = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: domain))
@@ -734,12 +736,15 @@ import Testing
         }
         let focus = TextInputFocusFixture()
         let window = focus.element(role: kAXWindowRole)
-        let textEditor = focus.element(role: kAXGroupRole, selection: editor.selectedRange(),
-                                       writable: [kAXSelectedTextAttribute])
+        let textEditor = documentSurface ? focus.element(role: "AXWebArea")
+            : focus.element(role: kAXGroupRole, selection: editor.selectedRange(), writable: [kAXSelectedTextAttribute])
         focus.set(kAXFocusedWindowAttribute, on: focus.app, to: window)
         focus.set(kAXFocusedUIElementAttribute, on: window, to: textEditor)
+        var textInput = focus.input
+        textInput.inputActivity = { [] }
         let insertion = CaretInsertion(foregroundTarget: { 101 }, canPost: { true },
-            paste: systemPaste.paste, captureFocus: { _ in focus.input.captureFocus(in: focus.app) })
+            paste: systemPaste.paste, captureFocus: { _ in textInput.captureFocus(in: focus.app) },
+            captureDocumentFocus: { _ in textInput.captureDocumentFocus(in: focus.app) })
         let app = VoxloomCoordinator(root: FileManager.default.temporaryDirectory, defaults: defaults,
             recognizer: { _ in SampleRecognizer(text: transcript) }, capture: { capture }, insertion: insertion,
             activate: {}, permissions: .init(isTrusted: { true }, canPostEvents: { true },
@@ -1123,6 +1128,62 @@ import Testing
 }
 
 @MainActor struct VoxloomDraftApplicationTests {
+    @Test(arguments: [true, false])
+    func enterInTheOriginalAppRetriesASavedCollapsedDraftOnlyOnce(hasAccessibleField: Bool) async throws {
+        _ = NSApplication.shared
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let capture = FlowCapture()
+        var tapped: ((NSEvent) -> Bool)?
+        var pasted: [String] = []
+        let app = VoxloomCoordinator(root: FileManager.default.temporaryDirectory, defaults: defaults,
+            recognizer: { _ in SampleRecognizer() }, capture: { capture },
+            insertion: .init(foregroundTarget: { 101 }, canPost: { true }, paste: { text, _ in
+                pasted.append(text)
+                return !hasAccessibleField || pasted.count > 1
+            }, captureFocus: { _ in hasAccessibleField ? { true } : nil }, captureWindowFocus: { _ in { true } }),
+            activate: {}, permissions: .init(isTrusted: { true }, canPostEvents: { true }, microphoneAuthorization: { .authorized }),
+            makeMonitor: { input in
+                DictationKeyMonitor(input: input, isTrusted: { true }, filterGlobal: { handler, _ in
+                    tapped = handler
+                    return { tapped = nil }
+                })
+            })
+        app.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        defer { app.overlay.panel.orderOut(nil) }
+        let deliver = try #require(tapped)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        app.flow.handle(.start)
+        while capture.receive == nil && ContinuousClock.now < deadline { await Task.yield() }
+        let receive = try #require(capture.receive)
+        receive([3000, -3000])
+        while app.flow.state?.live.samples.count != 2 && ContinuousClock.now < deadline { await Task.yield() }
+        try #require(app.flow.state?.live.samples.count == 2)
+        app.flow.handle(.stop)
+        while !app.flow.canStart && ContinuousClock.now < deadline { await Task.yield() }
+        try #require(app.flow.canStart && app.flow.canInsert)
+        #expect(app.flow.notice == (hasAccessibleField ? InsertionError.unavailable : .noFocusedInput).localizedDescription)
+        let automaticAttempts = hasAccessibleField ? ["示例草稿"] : []
+        #expect(pasted == automaticAttempts)
+        #expect(app.overlay.editor.isHiddenOrHasHiddenAncestor)
+
+        func enter(_ type: NSEvent.EventType, repeated: Bool = false) throws -> NSEvent {
+            let key = hasAccessibleField ? kVK_Return : kVK_ANSI_KeypadEnter
+            return try #require(NSEvent.keyEvent(with: type, location: .zero,
+                modifierFlags: hasAccessibleField ? [] : .numericPad, timestamp: 0,
+                windowNumber: 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+                isARepeat: repeated, keyCode: UInt16(key)))
+        }
+        #expect(deliver(try enter(.keyDown)))
+        #expect(deliver(try enter(.keyDown, repeated: true)))
+        #expect(deliver(try enter(.keyUp)))
+        #expect(!deliver(try enter(.keyDown)))
+        #expect(pasted == automaticAttempts + ["示例草稿"])
+        #expect(app.flow.didSendInsertion)
+        await app.stop()
+    }
+
     @Test func aRecordingCanBeEditedCopiedAndClearedInTheOverlay() async throws {
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -1144,7 +1205,6 @@ import Testing
         #expect(app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false))
         let rootView = try #require(app.overlay.panel.contentView)
         try #require(findButton(labeled: "稍后", in: rootView)).performClick(nil)
-        try #require(findButton(labeled: "展开草稿", in: rootView)).performClick(nil)
         func recordDraft() async throws {
             app.flow.handle(.start)
             let deadline = ContinuousClock.now.advanced(by: .seconds(2))
@@ -1161,12 +1221,18 @@ import Testing
         try await recordDraft()
         #expect(app.overlay.editor.string == "示例草稿")
         #expect(app.overlay.editor.isEditable)
-        try #require(findButton(labeled: "收起草稿", in: rootView)).performClick(nil)
+        let editorWindow = try #require(app.overlay.editor.window)
+        let editorContent = try #require(editorWindow.contentView)
+        try #require(findButton(labeled: "展开草稿", in: editorContent)).performClick(nil)
+        try #require(findButton(labeled: "收起草稿", in: editorContent)).performClick(nil)
         #expect(app.overlay.status.stringValue == "草稿已就绪")
         #expect(app.overlay.editor.isHiddenOrHasHiddenAncestor)
-        try #require(findButton(labeled: "展开草稿", in: rootView)).performClick(nil)
+        let insert = try #require(findButton(labeled: "插入", in: editorContent))
+        #expect(!insert.isHiddenOrHasHiddenAncestor)
+        insert.performClick(nil)
+        #expect(app.overlay.status.stringValue == "请为 Voxloom 启用辅助功能，草稿已保留。")
+        try #require(findButton(labeled: "展开草稿", in: editorContent)).performClick(nil)
         #expect(app.overlay.editor.string == "示例草稿")
-        let editorWindow = try #require(app.overlay.editor.window)
         #expect(editorWindow.firstResponder === app.overlay.editor)
         let enter = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
             timestamp: 0, windowNumber: editorWindow.windowNumber, context: nil,

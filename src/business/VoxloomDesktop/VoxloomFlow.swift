@@ -18,6 +18,7 @@ import SpeechInput
         let source: RecordingSource
         let target: CapturedTarget
         let appendsToDraft: Bool
+        var returnTarget: CaretInsertion.Destination?
         var opensEditor = false
     }
     private struct RecognitionEngine: Equatable {
@@ -63,6 +64,7 @@ import SpeechInput
     private var activeEngine: (configuration: RecognitionEngine, recognizer: any SpeechRecognizer)?
     private var heldRecording: HeldRecording?
     private var editedTarget: CapturedTarget?
+    private var pendingReturnTarget: CaretInsertion.Destination?
     private var insertionRequest: InsertionRequest?
 
     init(settings: DictationSettings, capture: @escaping () -> any AudioCapturing,
@@ -122,6 +124,10 @@ import SpeechInput
         onChange?()
     }
 
+    func discardReturnTarget() {
+        pendingReturnTarget = nil
+        heldRecording?.returnTarget = nil
+    }
 
     func keyboardActivity(isReturn: Bool) { vocabularySampling?.keyboardActivity(isReturn: isReturn) }
 
@@ -151,6 +157,7 @@ import SpeechInput
     }
 
     func clearOrCancel(notice: String? = nil) {
+        discardReturnTarget()
         if case .automatic? = insertionRequest, state?.live.phase == .idle {
             insertionRequest = nil
             self.notice = notice
@@ -178,6 +185,7 @@ import SpeechInput
     }
 
     func shutdown() async {
+        discardReturnTarget()
         vocabularySampling?.endTracking()
         vocabularySampling?.resetDraft()
         await vocabularyLearning?.shutdown()
@@ -218,8 +226,10 @@ import SpeechInput
         notice = nil
         didSendInsertion = false
         insertionRequest = nil
+        pendingReturnTarget = nil
         if existingText.isEmpty { editedTarget = nil }
-        heldRecording = HeldRecording(source: source, target: target.destination, appendsToDraft: !existingText.isEmpty)
+        heldRecording = HeldRecording(source: source, target: target.destination, appendsToDraft: !existingText.isEmpty,
+                                      returnTarget: target.returnTarget)
         observation?.dispose()
         session = next
         observation = next.states.subscribe(onNext: { [weak self] _ in self?.refresh() })
@@ -261,6 +271,7 @@ import SpeechInput
         guard let recording = heldRecording, recording.source == source, let session else { return }
         heldRecording = nil
         let opensEditor = automatic && recording.opensEditor
+        pendingReturnTarget = automatic && !opensEditor ? recording.returnTarget : nil
         if opensEditor { editedTarget = recording.target }
         if automatic, !opensEditor, !recording.appendsToDraft, startup == nil {
             let target = recording.target
@@ -277,13 +288,11 @@ import SpeechInput
 
     private func insertDraft() {
         guard canInsert, let session else { return }
+        pendingReturnTarget = nil
         do {
-            if let editedTarget {
-                insert(session.state.text, at: try editedTarget.get())
-                if didSendInsertion {
-                    self.editedTarget = nil
-                    session.confirm()
-                } else { onChange?() }
+            if case .failure(let error)? = editedTarget, (error as? InsertionError) != .noFocusedInput { throw error }
+            if case .success(let target)? = editedTarget {
+                insertFinalDraft(session, at: target)
                 return
             }
             insertionRequest = .manual(try insertion.destination())
@@ -291,6 +300,25 @@ import SpeechInput
             if session.state.phase == .confirmed { refresh() }
             else { session.confirm() }
         } catch { showNotice(error.localizedDescription) }
+    }
+
+    func confirmSavedDraftWithReturn() -> Bool {
+        guard canStart, canInsert, let session, let target = pendingReturnTarget else { return false }
+        pendingReturnTarget = nil
+        insertFinalDraft(session, at: target)
+        return didSendInsertion
+    }
+
+    private func insertFinalDraft(_ session: DictationSession, at target: CaretInsertion.Destination) {
+        insert(session.state.text, at: target)
+        if didSendInsertion {
+            editedTarget = nil
+            if session.state.phase != .confirmed {
+                session.confirm()
+                return
+            }
+        }
+        onChange?()
     }
 
     private func refresh() {
@@ -322,17 +350,19 @@ import SpeechInput
         case .success(let target):
             guard state.isReadyForAutomaticInsertion else { return }
             insertionRequest = nil
-            if !state.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { insert(state.text, at: target) }
+            if !state.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                insert(state.text, at: target, automatically: true)
+            }
         case .failure(let error):
             insertionRequest = nil
             notice = error.localizedDescription
         }
     }
 
-    private func insert(_ text: String, at target: CaretInsertion.Destination) {
+    private func insert(_ text: String, at target: CaretInsertion.Destination, automatically: Bool = false) {
         let baseline = vocabularySampling?.beforeInsertion(insertion.learningField(at: target))
         do {
-            try insertion.insert(text, at: target)
+            try insertion.insert(text, at: target, automatically: automatically)
             didSendInsertion = true
             notice = Self.insertionSentNotice
             vocabularySampling?.didInsert(text, baseline: baseline)

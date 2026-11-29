@@ -69,6 +69,7 @@ import RxSwift
     private var hold: Hold?
     var isGlobal: Bool { global != nil }
     var onTypingActivity: ((Bool) -> Void)?
+    var onConfirmDraftWithReturn: (() -> Bool)?
 
     init(input: DictationKeyInput, isTrusted: @escaping () -> Bool,
          filterGlobal: @escaping FilterGlobal = { _, _ in nil },
@@ -166,6 +167,10 @@ import RxSwift
                 if consumedKeys.contains(event.keyCode) { return true }
             } else {
                 consumedKeys.remove(event.keyCode)
+                if hold == nil, Self.isPlainReturn(event), onConfirmDraftWithReturn?() == true {
+                    consumedKeys.insert(event.keyCode)
+                    return true
+                }
                 if !trigger.isModifierOnly, event.keyCode == trigger.keyCode, trigger.permits(event.modifierFlags) {
                     consumedKeys.insert(event.keyCode)
                     beginHold(.key(event.keyCode), at: event.timestamp)

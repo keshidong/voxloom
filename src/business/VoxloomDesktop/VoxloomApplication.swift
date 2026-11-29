@@ -108,6 +108,8 @@ import SpeechFoundation
             recognizer: recognizer ?? models.recognizer,
             insertion: insertion ?? CaretInsertion(foregroundTarget: SystemPaste.foregroundTarget,
                 canPost: { permissions.canInsert }, paste: systemPaste.paste, captureFocus: SystemTextInput.captureFocus,
+                captureDocumentFocus: SystemTextInput.captureDocumentFocus,
+                captureWindowFocus: SystemTextInput.captureWindowFocus, pointerActivity: SystemTextInput.pointerActivity,
                 applicationInfo: SystemTextInput.applicationInfo, readApplicationContext: SystemTextInput.readContextText,
                 captureLearningField: SystemTextInput.captureLearningField),
             prepareVoiceIsolation: {
@@ -152,7 +154,12 @@ import SpeechFoundation
         let monitor = makeMonitor(input)
         self.monitor = monitor
         monitor.setTrigger(flow.settings.trigger)
+        monitor.onConfirmDraftWithReturn = { [weak self] in
+            guard let self, overlay.hasCollapsedDraft else { return false }
+            return flow.confirmSavedDraftWithReturn()
+        }
         monitor.onTypingActivity = { [weak self] isReturn in
+            self?.flow.discardReturnTarget()
             self?.flow.keyboardActivity(isReturn: isReturn)
             #if DEBUG
             self?.inputReadbackCheck.inputChanged()
@@ -163,6 +170,7 @@ import SpeechFoundation
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.flow.discardReturnTarget()
                 self?.flow.frontmostApplicationChanged()
                 #if DEBUG
                 self?.inputReadbackCheck.frontmostChanged()

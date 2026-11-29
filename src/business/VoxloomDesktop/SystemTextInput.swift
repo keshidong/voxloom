@@ -25,11 +25,17 @@ struct SystemTextInput {
     var isSettable: (String, AXUIElement) -> Bool = attributeIsSettable
     var readTextRange: (NSRange, AXUIElement) -> AttributeRead = systemReadTextRange
     var contextChildren: (AXUIElement) -> [AXUIElement] = readContextChildren
+    var inputActivity: () -> [UInt32] = readInputActivity
 
     private struct FocusedInput {
         let element: AXUIElement
         let role: String
         let selection: NSRange?
+    }
+
+    private enum Focus {
+        case text(FocusedInput)
+        case document(AXUIElement)
     }
 
     private static let documentRoles = ["AXWebArea", kAXLayoutAreaRole]
@@ -51,6 +57,14 @@ struct SystemTextInput {
     static func captureFocus(_ pid: pid_t) -> (() -> Bool)? {
         let app = application(pid)
         return SystemTextInput().captureFocus(in: app)
+    }
+
+    static func captureDocumentFocus(_ pid: pid_t) -> DocumentInsertionFocus? {
+        SystemTextInput().captureDocumentFocus(in: application(pid))
+    }
+
+    static func captureWindowFocus(_ pid: pid_t) -> (() -> Bool)? {
+        SystemTextInput().captureWindowFocus(in: application(pid))
     }
 
     @MainActor static func captureLearningField(_ pid: pid_t) -> VocabularyFieldAccess? {
@@ -239,6 +253,28 @@ struct SystemTextInput {
         }
     }
 
+    func captureWindowFocus(in app: AXUIElement) -> (() -> Bool)? {
+        guard let original = related(kAXFocusedWindowAttribute, to: app) else { return nil }
+        return {
+            guard let current = related(kAXFocusedWindowAttribute, to: app) else { return false }
+            return CFEqual(original, current)
+        }
+    }
+
+    func captureDocumentFocus(in app: AXUIElement) -> DocumentInsertionFocus? {
+        guard let window = related(kAXFocusedWindowAttribute, to: app), case .document(let original) = focus(in: app)
+        else { return nil }
+        let originalSelection = selection(of: original)
+        // A canvas can retain its AX identity while clicks or keys move its caret.
+        let activity = inputActivity()
+        return DocumentInsertionFocus(sameTarget: {
+            guard case .document(let current) = focus(in: app), CFEqual(original, current),
+                  let currentWindow = related(kAXFocusedWindowAttribute, to: app), CFEqual(window, currentWindow)
+            else { return false }
+            return Self.acceptsSelection(selection(of: current), original: originalSelection)
+        }, unchangedInput: { inputActivity() == activity })
+    }
+
     static func acceptsSelection(_ current: NSRange?, original: NSRange?) -> Bool {
         if original?.length ?? 0 > 0 { return current == original }
         return current?.length ?? 0 == 0
@@ -251,6 +287,11 @@ struct SystemTextInput {
     }
 
     private func focusedTextInput(in app: AXUIElement) -> FocusedInput? {
+        guard case .text(let input) = focus(in: app) else { return nil }
+        return input
+    }
+
+    private func focus(in app: AXUIElement) -> Focus? {
         let window = related(kAXFocusedWindowAttribute, to: app)
         let windowFocus: AXUIElement? = window.flatMap { window in
             guard let field = related(kAXFocusedUIElementAttribute, to: window), !CFEqual(field, window) else { return nil }
@@ -268,8 +309,10 @@ struct SystemTextInput {
                 continue
             }
             let role = attribute(kAXRoleAttribute, element) as? String
-            guard let role else { return nil }
-            return textInput(element, role: role)
+            if let role, let input = textInput(element, role: role) { return .text(input) }
+            guard canFollowFocus, let role, Self.documentRoles.contains(role),
+                  attribute(kAXIsEditableAttribute, element) as? Bool != false else { return nil }
+            return .document(element)
         }
         return nil
     }
@@ -365,5 +408,14 @@ struct SystemTextInput {
     private static func attributeIsSettable(_ name: String, on element: AXUIElement) -> Bool {
         var canSet = DarwinBoolean(false)
         return AXUIElementIsAttributeSettable(element, name as CFString, &canSet) == .success && canSet.boolValue
+    }
+
+    private static func readInputActivity() -> [UInt32] {
+        [CGEventSource.counterForEventType(.hidSystemState, eventType: .keyDown)] + pointerActivity()
+    }
+
+    static func pointerActivity() -> [UInt32] {
+        let events: [CGEventType] = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
+        return events.map { CGEventSource.counterForEventType(.hidSystemState, eventType: $0) }
     }
 }

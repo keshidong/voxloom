@@ -6,6 +6,7 @@ import SpeechInput
 @MainActor final class VoxloomPanel: NSPanel {
     static let width: CGFloat = 380
     private let allowsKeyboardFocus: Bool
+    fileprivate var onKeyDown: ((NSEvent) -> Bool)?
 
     init(height: CGFloat = 56, allowsKeyboardFocus: Bool = false) {
         self.allowsKeyboardFocus = allowsKeyboardFocus
@@ -42,6 +43,11 @@ import SpeechInput
 
     override var canBecomeKey: Bool { allowsKeyboardFocus }
     override var canBecomeMain: Bool { false }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, onKeyDown?(event) == true { return }
+        super.sendEvent(event)
+    }
 }
 
 enum VoiceBarSetup {
@@ -52,8 +58,7 @@ enum VoiceBarSetup {
 }
 
 @MainActor final class VoxloomOverlay: NSWindowController, NSTextViewDelegate, NSWindowDelegate {
-    private static let draftHeight: CGFloat = 156
-    private static let editorPanelHeight: CGFloat = draftHeight + 24
+    private static let editorPanelHeight: CGFloat = 180
     private static let previewPanelHeight: CGFloat = 38
     let panel = VoxloomPanel()
     private let textPanel = VoxloomPanel(height: editorPanelHeight, allowsKeyboardFocus: true)
@@ -72,8 +77,9 @@ enum VoiceBarSetup {
     var onEdit: ((String, String, NSRange?) -> Void)?
     let editor = PanelEditor()
     let status = NSTextField(wrappingLabelWithString: "")
-    private let draftToggle = NSButton(title: "展开", target: nil, action: nil)
-    private let draftBody = NSStackView()
+    private let draftToggle = NSButton(title: "", target: nil, action: nil)
+    private let paper = NSView()
+    private let draftSpacer = NSView()
     private let preview = LivePreviewLabel(labelWithString: "")
     private let waveform = VoiceWaveformView()
     private let sentIcon = NSImageView()
@@ -83,6 +89,10 @@ enum VoiceBarSetup {
     private var presented = ""
     private var keyboardRange: NSRange?
     private var openedByShortcut = false
+
+    var hasCollapsedDraft: Bool {
+        panel.isVisible && textPanel.isVisible && paper.isHidden && insert.isEnabled && !preview.stringValue.isEmpty
+    }
 
     init(pasteboard: NSPasteboard = .general) {
         super.init(window: panel)
@@ -100,16 +110,9 @@ enum VoiceBarSetup {
         panel.contentView = barSurface
         add(bar, to: barSurface, height: 28)
 
-        buildDraft()
-        preview.font = .systemFont(ofSize: 15)
-        preview.maximumNumberOfLines = 1
-        preview.lineBreakMode = .byTruncatingHead
-        preview.setAccessibilityLabel("实时草稿")
-        preview.isHidden = true
-        draftBody.isHidden = true
         textPanel.contentView = textSurface
-        add(draftBody, to: textSurface, height: Self.draftHeight)
-        add(preview, to: textSurface, height: 22)
+        buildDraft()
+        setDraftVisible(false)
     }
 
     private func add(_ row: NSView, to surface: NSView, height: CGFloat) {
@@ -134,10 +137,6 @@ enum VoiceBarSetup {
         settings.isBordered = false
         settings.toolTip = "设置"
         settings.setAccessibilityLabel("设置")
-        draftToggle.bezelStyle = .rounded
-        draftToggle.target = self
-        draftToggle.action = #selector(toggleDraft)
-        draftToggle.setAccessibilityLabel("展开草稿")
         enableAccessibility.bezelStyle = .rounded
         enableAccessibility.contentTintColor = .systemMint
         deferAccessibility.bezelStyle = .rounded
@@ -186,7 +185,7 @@ enum VoiceBarSetup {
         }
         let bar = NSStackView(views: [holdToTalk, status, meter, progress, downloadProgress, NSView(),
                                      enableMicrophone, retryModelDownload, enableAccessibility, deferAccessibility,
-                                     draftToggle, settings, close])
+                                     settings, close])
         bar.alignment = .centerY
         bar.spacing = 8
         return bar
@@ -195,22 +194,48 @@ enum VoiceBarSetup {
     private func buildDraft() {
         for button in [insert, copy, clear] {
             button.bezelStyle = .rounded
+            button.controlSize = .small
         }
         insert.bezelColor = .systemMint
         insert.contentTintColor = .black
         insert.setAccessibilityLabel("插入")
         insert.toolTip = "Enter 插入到目标光标或替换所选文字，Shift+Enter 换行"
-        let footer = NSStackView(views: [NSView(), clear, copy, insert])
-        draftBody.orientation = .vertical
-        draftBody.alignment = .leading
-        draftBody.spacing = 8
-        for row in [makePaper(), footer] {
-            draftBody.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: draftBody.widthAnchor).isActive = true
-        }
+        draftToggle.target = self
+        draftToggle.action = #selector(toggleDraft)
+        draftToggle.imagePosition = .imageOnly
+        draftToggle.isBordered = false
+        draftToggle.contentTintColor = .secondaryLabelColor
+
+        preview.font = .systemFont(ofSize: 15)
+        preview.maximumNumberOfLines = 1
+        preview.lineBreakMode = .byTruncatingHead
+        preview.setAccessibilityLabel("实时草稿")
+        let footer = NSStackView(views: [preview, draftSpacer, clear, copy, insert, draftToggle])
+        footer.alignment = .centerY
+        footer.distribution = .fill
+        footer.spacing = 6
+        // Leave room for the rounded insert button's alignment insets.
+        footer.setCustomSpacing(12, after: preview)
+        paper.translatesAutoresizingMaskIntoConstraints = false
+        footer.translatesAutoresizingMaskIntoConstraints = false
+        textSurface.addSubview(paper)
+        textSurface.addSubview(footer)
+        NSLayoutConstraint.activate([
+            footer.leadingAnchor.constraint(equalTo: textSurface.leadingAnchor, constant: 14),
+            footer.trailingAnchor.constraint(equalTo: textSurface.trailingAnchor, constant: -14),
+            footer.bottomAnchor.constraint(equalTo: textSurface.bottomAnchor, constant: -7),
+            footer.heightAnchor.constraint(equalToConstant: 24),
+            draftToggle.widthAnchor.constraint(equalToConstant: 24),
+            draftToggle.heightAnchor.constraint(equalToConstant: 24),
+            paper.leadingAnchor.constraint(equalTo: footer.leadingAnchor),
+            paper.trailingAnchor.constraint(equalTo: footer.trailingAnchor),
+            paper.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -8),
+            paper.heightAnchor.constraint(equalToConstant: 124)
+        ])
+        buildEditor()
     }
 
-    private func makePaper() -> NSView {
+    private func buildEditor() {
         editor.font = .systemFont(ofSize: 16)
         editor.isRichText = false
         editor.isHorizontallyResizable = false
@@ -223,6 +248,10 @@ enum VoiceBarSetup {
             guard let self, insert.isEnabled else { return false }
             return insert.sendAction(insert.action, to: insert.target)
         }
+        textPanel.onKeyDown = { [weak self] event in
+            guard let self, !paper.isHidden else { return false }
+            return editor.handleSubmitShortcut(event)
+        }
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.borderType = .noBorder
@@ -230,7 +259,6 @@ enum VoiceBarSetup {
         scroll.wantsLayer = true
         scroll.layer?.cornerRadius = 9
         scroll.translatesAutoresizingMaskIntoConstraints = false
-        let paper = NSView()
         paper.addSubview(scroll)
         placeholder.font = .systemFont(ofSize: 14)
         placeholder.textColor = .secondaryLabelColor
@@ -242,10 +270,8 @@ enum VoiceBarSetup {
             scroll.topAnchor.constraint(equalTo: paper.topAnchor),
             scroll.bottomAnchor.constraint(equalTo: paper.bottomAnchor),
             placeholder.leadingAnchor.constraint(equalTo: paper.leadingAnchor, constant: 15),
-            placeholder.topAnchor.constraint(equalTo: paper.topAnchor, constant: 10),
-            paper.heightAnchor.constraint(greaterThanOrEqualToConstant: 92)
+            placeholder.topAnchor.constraint(equalTo: paper.topAnchor, constant: 10)
         ])
-        return paper
     }
 
     func show(in visibleFrame: NSRect? = nil) {
@@ -260,7 +286,7 @@ enum VoiceBarSetup {
     }
 
     @objc private func toggleDraft() {
-        let show = draftBody.isHidden
+        let show = paper.isHidden
         if !show { finishKeyboardEdit() }
         setDraftVisible(show)
         if show, editor.isEditable { focusEditor() }
@@ -284,9 +310,14 @@ enum VoiceBarSetup {
             textPanel.makeFirstResponder(nil)
             if textPanel.isKeyWindow { textPanel.orderOut(nil) }
         }
-        draftBody.isHidden = !show
-        draftToggle.title = show ? "收起" : "展开"
-        draftToggle.setAccessibilityLabel(show ? "收起草稿" : "展开草稿")
+        paper.isHidden = !show
+        draftSpacer.isHidden = !show
+        clear.isHidden = !show
+        copy.isHidden = !show
+        let label = show ? "收起草稿" : "展开草稿"
+        draftToggle.image = NSImage(systemSymbolName: show ? "chevron.down" : "chevron.up", accessibilityDescription: label)
+        draftToggle.setAccessibilityLabel(label)
+        draftToggle.toolTip = label
         layoutTextPanel()
     }
 
@@ -295,7 +326,7 @@ enum VoiceBarSetup {
     }
 
     private func layoutTextPanel() {
-        let expanded = !draftBody.isHidden
+        let expanded = !paper.isHidden
         preview.isHidden = expanded || preview.stringValue.isEmpty
         guard panel.isVisible, expanded || !preview.isHidden else {
             if textPanel.isVisible { textPanel.orderOut(nil) }
@@ -362,7 +393,6 @@ enum VoiceBarSetup {
         let introducingAccessibility = if case .accessibility? = setup { true } else { false }
         enableAccessibility.isHidden = availability.canInsert || phase != .idle || (setup != nil && !introducingAccessibility)
         deferAccessibility.isHidden = !introducingAccessibility
-        draftToggle.isHidden = introducingAccessibility && !available && draftBody.isHidden
         let key = flow.settings.trigger.name
         let level = min(1, (current?.live.level ?? 0) * 5)
         meter.isHidden = phase != .recording
@@ -510,14 +540,19 @@ enum VoiceBarSetup {
         return true
     }
 
-    func handleDraftShortcut(_ event: NSEvent) -> Bool {
-        guard !event.isARepeat,
-              event.modifierFlags.isDisjoint(with: [.shift, .control, .option, .command]),
-              !hasMarkedText() else { return false }
+    private func permitsDraftShortcut(_ event: NSEvent) -> Bool {
+        !event.isARepeat && event.modifierFlags.isDisjoint(with: [.shift, .control, .option, .command]) && !hasMarkedText()
+    }
+
+    fileprivate func handleSubmitShortcut(_ event: NSEvent) -> Bool {
         switch Int(event.keyCode) {
-        case kVK_Return, kVK_ANSI_KeypadEnter: return onSubmit?() == true
-        case kVK_Escape where !event.modifierFlags.contains(.function): return onClearDraft?() == true
+        case kVK_Return, kVK_ANSI_KeypadEnter: return permitsDraftShortcut(event) && onSubmit?() == true
         default: return false
         }
+    }
+
+    func handleDraftShortcut(_ event: NSEvent) -> Bool {
+        guard Int(event.keyCode) == kVK_Escape else { return handleSubmitShortcut(event) }
+        return permitsDraftShortcut(event) && !event.modifierFlags.contains(.function) && onClearDraft?() == true
     }
 }
