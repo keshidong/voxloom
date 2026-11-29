@@ -63,3 +63,55 @@ jobs:
 
       - name: Run Swift module and desktop tests
         run: bash scripts/test-swift.sh
+
+  context-asr:
+    name: Contextual transcription regression
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test corpus and regression rules
+        run: |
+          python3 -B scripts/transcription-eval/test_context_corpus.py
+          python3 -B scripts/transcription-eval/test_context_gate.py
+
+      - name: Prepare local transcription runtime and models
+        run: |
+          bash scripts/prepare-app.sh --runtime-only
+          python3 -B scripts/transcription-eval/context_models.py scripts/model-downloads.json "$RUNNER_TEMP/context-models"
+
+      - name: Build the regression app and test the driver
+        run: |
+          python3 -B scripts/package-app.py --external-models --output "$RUNNER_TEMP/Voxloom.app"
+          bash scripts/transcription-eval/run.sh build
+          python3 -B scripts/transcription-eval/test_runner.py
+
+      - name: Measure contextual fixtures
+        timeout-minutes: 12
+        run: |
+          work=.build/context-eval
+          python3 -B scripts/transcription-eval/context_corpus.py smoke "$work"
+          resources="$RUNNER_TEMP/Voxloom.app/Contents/Resources"
+          runner=.build/reports/bilingual-eval/transcription-eval
+          VOXLOOM_EVAL_MODELS="$RUNNER_TEMP/context-models" \
+            "$runner" context-asr "$work/smoke.json" "$resources" "$work/pr-asr.json"
+          python3 -B scripts/transcription-eval/context_gate.py "$work/pr-asr.json" \
+            --baseline scripts/transcription-eval/fixtures/ascend/baseline-asr.json \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload empirical report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: context-pr-asr
+          path: .build/context-eval/pr-asr.json
+          retention-days: 30

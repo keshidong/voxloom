@@ -6,8 +6,9 @@ import SpeechInput
 enum TranscriptionEvaluation {
     static func main() async {
         let arguments = CommandLine.arguments
-        guard arguments.count == 5, ["asr", "correction", "correction-dataset"].contains(arguments[1]) else {
-            FileHandle.standardError.write(Data("Usage: transcription-eval asr|correction|correction-dataset INPUT RESOURCES OUTPUT.json\n".utf8))
+        let modes = ["asr", "correction", "correction-dataset", "context-asr", "context-review"]
+        guard arguments.count == 5, modes.contains(arguments[1]) else {
+            FileHandle.standardError.write(Data("Usage: transcription-eval \(modes.joined(separator: "|")) INPUT RESOURCES OUTPUT.json\n".utf8))
             exit(2)
         }
         let input = URL(fileURLWithPath: arguments[2])
@@ -23,6 +24,9 @@ enum TranscriptionEvaluation {
                 failures = try await ASRRun(resources: resources).evaluate(manifestAt: input, output: output)
             case "correction-dataset":
                 failures = try await CorrectionRun(resources: resources).evaluate(datasetAt: input, output: output)
+            case "context-asr", "context-review":
+                failures = try await ContextRun(resources: resources, review: arguments[1] == "context-review")
+                    .evaluate(manifestAt: input, output: output)
             default:
                 failures = try await CorrectionRun(resources: resources).evaluate(asrReportAt: input, output: output)
             }
@@ -37,6 +41,7 @@ enum TranscriptionEvaluation {
 enum EvaluationError: Error {
     case invalidManifest
     case incompleteASRInput
+    case contextWarmupFailed(String)
     case sameInputAndOutput
 }
 

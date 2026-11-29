@@ -74,6 +74,32 @@ resources=Voxloom.app/Contents/Resources
   "$evaluation/open-correction/correction.json"
 ```
 
+## 带上下文的语音回归
+
+ASCEND 公开会话语料有 12,314 段，其中 12,223 段有可评分的参考转录和前文。每段的索引保留语言、官方拆分、说话者、会话、主题、原始时间戳、人工参考以及前文片段 ID。前文来自同一录音中已在目标音频开始前结束的同一说话者的话，最多取最近 32 段，送入 Omni 前使用桌面端现有的 300 词窗口处理。参考稿只用于评分。前文来自人工转录，可用于隔离测试模型怎样利用上下文。涉及真实 App 的窗口采集仍由桌面集成测试覆盖。 [语料索引、音频与许可证](../scripts/transcription-eval/fixtures/ascend/README.md)
+
+仓库内有固定的 54 段 ASCEND test 音频，每种语言组各 18 段。全量音频约 1.2 GB，按固定来源版本和哈希下载。GitHub Actions 的 PR 检查与 DMG 打包分别运行本地 Qwen ASR 和 VAD，打包检查直接使用从 DMG 挂载的运行资源与模型清单。修改评测或打包工作流的 PR 也会执行打包检查。托管 runner 按中文 CER、英文 WER、中英混说 MER 和空转录数量与固定基线比较，同时上传逐段得分、耗时及 p50/p95。首次托管 DMG 复测的精度与基线一致，p95 为 10.18 秒。本机延迟门槛用于本机复测和固定专用 runner 的同机比较。初始基线在 Apple M2 Pro 上生成，同机使用发布配置 DMG 复测时，普通话 CER 为 13.18%、英语 WER 为 18.27%、中英混说 MER 为 10.28%，ASR p95 为 0.45 秒。
+
+带上下文回归在评分前沿用 Qwen ASR 的数字格式处理，同一数值的中文数字和阿拉伯数字写法等价。错误数值仍计为错误。ASR 数字格式用例单独检查用户实际看到的写法。
+
+```bash
+work="$PWD/.build/context-eval"
+python3 -B scripts/transcription-eval/context_corpus.py smoke "$work"
+# 浏览第一个样本的参考稿及其真实前文
+jq '.clips[0] | {id, reference, context}' "$work/smoke.json"
+runner=$(bash scripts/transcription-eval/run.sh build)
+resources="$PWD/Voxloom.app/Contents/Resources"
+export VOXLOOM_EVAL_MODELS="$PWD/models"
+python3 -B scripts/transcription-eval/context_models.py "$resources/model-downloads.json" "$VOXLOOM_EVAL_MODELS"
+"$runner" context-asr "$work/smoke.json" "$resources" "$work/asr.json"
+python3 -B scripts/transcription-eval/context_gate.py "$work/asr.json" \
+  --baseline scripts/transcription-eval/fixtures/ascend/baseline-asr.json --p95-seconds 1.2
+```
+
+在有足够内存的 Apple Silicon Mac 上，给模型下载命令加 `--review`，再用 `context-review` 测试同一音频的 Qwen ASR 和 Omni 复核。对全量语料先安装 `scripts/transcription-eval/context-requirements.txt`，再将 `smoke` 和 `smoke.json` 分别换为 `full` 和 `full.json`。全量报告按语言和官方拆分统计，可使用同一台机器的基线比较 ASR、Omni 和两阶段合计的 p50/p95。模型冷启动另计，计时范围覆盖模型调用，录音、界面操作和粘贴独立验收。
+
+GitHub 托管的 `macos-15` ARM runner 有 7 GB 内存。Omni 全量工作流使用标有 `voxloom-omni` 的专用 Apple Silicon runner，只接收 `main` 上的受信任任务。本地 32 GB M2 Pro 跑双模型时已出现 Metal 内存不足，专用机建议使用至少 48 GB 统一内存。为 runner 设置 `VOXLOOM_CONTEXT_DATA_DIR` 指向其独立数据目录，在 GitHub 手动运行 **Full contextual transcription regression** 并选择 `capture_baseline`。复核报告后，将它保存为该目录下的 `baseline-review.json`。将 `VOXLOOM_FULL_CONTEXT_REGRESSION` 设为 `true` 后，发布会再运行全量 Omni。引擎错误、精度退化、更多空转录、p50 或 p95 增加超过 15% 都会阻止发布。更换专用机、升级语料版本或确认模型改进时，重新审查并冻结基线。 [GitHub 托管 runner 规格](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
+
 ## ASR 数字格式验证
 
 使用 macOS 的 Tingting 语音生成编号、带不同单位的小数和普通语句，在 Qwen-ASR 的公开转写接口直接验证输出。

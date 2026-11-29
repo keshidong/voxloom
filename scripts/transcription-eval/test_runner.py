@@ -1,6 +1,7 @@
 """Exercise the evaluation CLI with controlled ASR and correction process replies."""
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -60,7 +61,69 @@ printf '%s\\n' '{"model":{"multilingual":true},"params":{"translate":false},"res
 
     def evaluate(self, stage, source, destination):
         return subprocess.run([str(RUNNER), stage, str(source), str(self.directory), str(destination)],
-                              check=False, capture_output=True, text=True, timeout=20)
+                              check=False, capture_output=True, text=True, timeout=20,
+                              env=dict(os.environ, VOXLOOM_EVAL_MODELS=str(self.directory)))
+
+    def test_contextual_audio_review_uses_history_and_scores_both_stages(self):
+        manifest = json.loads(self.manifest.read_text())
+        clip = manifest["clips"][0]
+        clip.update(context="Earlier words are useful", audioSHA256="fixture", split="test")
+        self.manifest.write_text(json.dumps(manifest))
+        for weight in ("Qwen3-Omni-30B-A3B-Instruct-Q4_K_M.gguf", "mmproj-Qwen3-Omni-30B-A3B-Instruct-Q8_0.gguf"):
+            (self.directory / weight).touch()
+        self.write_executable("llama-mtmd-cli", """\
+while [ "$1" != --file ]; do shift; done
+grep -q '"applicationContext":"Earlier words are useful"' "$2"
+printf '%s\\n' '{"transcript":"hello world"}'
+""")
+        run = self.evaluate("context-review", self.manifest, self.correction_report)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        report = json.loads(self.correction_report.read_text())
+        row, = report["observations"]
+        self.assertEqual((row["asrScore"]["edits"], row["finalScore"]["edits"]), (1, 0))
+        self.assertGreater(row["reviewSeconds"], 0)
+        self.assertNotIn(clip["context"], run.stdout + run.stderr)
+
+    def test_context_report_keeps_a_failed_review_and_scores_its_asr_fallback(self):
+        manifest = json.loads(self.manifest.read_text())
+        clip = manifest["clips"][0]
+        clip.update(context="Earlier words are useful", audioSHA256="fixture", split="test")
+        manifest["clips"].append(dict(clip, id="two", context="Engine test input"))
+        self.manifest.write_text(json.dumps(manifest))
+        for weight in ("Qwen3-Omni-30B-A3B-Instruct-Q4_K_M.gguf", "mmproj-Qwen3-Omni-30B-A3B-Instruct-Q8_0.gguf"):
+            (self.directory / weight).touch()
+        self.write_executable("llama-mtmd-cli", """\
+while [ "$1" != --file ]; do shift; done
+grep -q '"applicationContext":"Earlier words are useful"' "$2" || exit 7
+printf '%s\\n' '{"transcript":"hello world"}'
+""")
+        run = self.evaluate("context-review", self.manifest, self.correction_report)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertTrue(self.correction_report.exists(), run.stderr)
+        first, second = json.loads(self.correction_report.read_text())["observations"]
+        self.assertNotIn("failure", first)
+        self.assertEqual(second["failure"], "review: engineFailed(7)")
+        self.assertEqual(second["finalScore"], second["asrScore"])
+
+    def test_context_scoring_ignores_numeric_spelling_but_scores_wrong_values(self):
+        manifest = json.loads(self.manifest.read_text())
+        clip = manifest["clips"][0]
+        clip.update(group="zh", reference="有四个人，完成了百分之四十五",
+                    context="统计结果", audioSHA256="fixture", split="test")
+        manifest["clips"].append(dict(clip, id="two", reference="有五个人，完成了百分之三十五"))
+        self.manifest.write_text(json.dumps(manifest))
+        self.write_executable("qwen-asr-runtime/qwen-asr", """\
+printf '%s\\n' '{"ready":true}'
+while IFS= read -r request; do
+  printf '%s\\n' '{"text":"有4个人，完成了45%","language":"zh"}'
+done
+""")
+
+        run = self.evaluate("context-asr", self.manifest, self.asr_report)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        first, second = json.loads(self.asr_report.read_text())["observations"]
+        self.assertEqual(first["asrScore"]["edits"], 0)
+        self.assertEqual(second["asrScore"]["edits"], 2)
 
     def test_asr_scores_each_model_against_the_same_reference(self):
         run = self.evaluate("asr", self.manifest, self.asr_report)

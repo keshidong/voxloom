@@ -1,0 +1,7 @@
+# ASCEND contextual transcription fixtures
+
+ASCEND is the **A Spontaneous Chinese-English Dataset for Code-switching in Multi-turn Conversation** dataset by Holy Lovenia and colleagues at HKUST CAiRE. The source revision and archive checksums are in `source.json`. The source corpus, the original WAV samples in `audio/` and the adapted `index.jsonl` are distributed under CC BY-SA 4.0. [Publisher and dataset card](https://huggingface.co/datasets/CAiRE/ASCEND) · [Paper and authors](https://aclanthology.org/2022.lrec-1.788/) · [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
+
+The index preserves the publisher's utterance references and official splits, prefixes each utterance ID with its split, records timestamps in milliseconds and links up to 32 earlier turns in the same recording. The links refer to complete earlier utterances from the same speaker, session and topic, in ascending time order. The source WAV bytes are unchanged. Manifest generation removes the publisher's `[UNK]` label from scoring and context text.
+
+The repository records all 12,314 utterances and contains the 54 WAV files selected by `smoke-ids.txt`. Of the full corpus, 12,223 utterances have both a scorable reference and prior text. The five original Parquet files contain the remaining audio and are downloaded by pinned revision and SHA-256 for full runs. Each extracted WAV has its own SHA-256 in the index. [Pinned data](https://huggingface.co/datasets/CAiRE/ASCEND/tree/737e9800ae31be9932ba8464c80366559bd28424)

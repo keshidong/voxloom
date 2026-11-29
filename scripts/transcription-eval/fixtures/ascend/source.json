@@ -1,0 +1,27 @@
+{
+  "dataset": "CAiRE/ASCEND",
+  "revision": "737e9800ae31be9932ba8464c80366559bd28424",
+  "license": "CC-BY-SA-4.0",
+  "files": [
+    {
+      "path": "main/test-00000-of-00001.parquet",
+      "sha256": "a4c81d2b5ed6124f052089a695972808c16e0ce0c365ec9773c5d1a8fcf043a7"
+    },
+    {
+      "path": "main/train-00000-of-00003.parquet",
+      "sha256": "3d66ba76f324e0711b779cfb01ee4e772a24a929e1d77a2063cde0506f75976f"
+    },
+    {
+      "path": "main/train-00001-of-00003.parquet",
+      "sha256": "569f84f771c3637ca8535bd35e10e62feed2c240833534711909a9c04f51e589"
+    },
+    {
+      "path": "main/train-00002-of-00003.parquet",
+      "sha256": "aa76b7ef4a74ff111fd1d2573d0b69e6b6f901df6054618d8e5658a7a394523e"
+    },
+    {
+      "path": "main/validation-00000-of-00001.parquet",
+      "sha256": "3bdec53d2abfd3dd4f0d86a6df4e27e60f20660edc9b66055ae0ef8ec05cf7e2"
+    }
+  ]
+}
