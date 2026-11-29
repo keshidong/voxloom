@@ -3,12 +3,11 @@ import Carbon
 import SpeechFoundation
 
 @MainActor final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSWindowDelegate {
-    let recognition = NSPopUpButton()
     let correction = NSPopUpButton()
     let language = NSPopUpButton()
     let vocabulary = NSTextField()
     let automaticVocabulary = NSButton(checkboxWithTitle: "自动学习词汇", target: nil, action: nil)
-    let gpu = NSButton(checkboxWithTitle: "使用 GPU 加速 Whisper 和 Omni", target: nil, action: nil)
+    let gpu = NSButton(checkboxWithTitle: "使用 GPU 加速 Omni", target: nil, action: nil)
     let voiceIsolation = NSButton(checkboxWithTitle: "只保留我的声音（实验）", target: nil, action: nil)
     let enableAccessibility = NSButton(title: "启用辅助功能", target: nil, action: nil)
     private let changeTrigger = NSButton(title: "更改…", target: nil, action: nil)
@@ -35,11 +34,15 @@ import SpeechFoundation
     var onShowVocabulary: (() -> Void)?
     @objc private func showVocabulary() { onShowVocabulary?() }
     #if DEBUG
+    private let correctionContext = NSButton(title: "查看纠错模型上下文", target: nil, action: nil)
     var onShowOmniContext: (() -> Void)?
     var onShowLearningActivity: (() -> Void)?
     var onShowInputReadbackCheck: (() -> Void)?
 
-    @objc private func showOmniContext() { onShowOmniContext?() }
+    @objc private func showOmniContext() {
+        guard !correctionContext.isHidden else { return }
+        onShowOmniContext?()
+    }
     @objc private func showLearningActivity() { onShowLearningActivity?() }
     @objc private func showInputReadbackCheck() { onShowInputReadbackCheck?() }
     #endif
@@ -73,7 +76,7 @@ import SpeechFoundation
         heading.font = .systemFont(ofSize: 22, weight: .semibold)
         let hint = NSTextField(labelWithString: "模型与词汇设置在下一次录音时生效。")
         hint.textColor = .secondaryLabelColor
-        recognition.addItems(withTitles: RecognitionModel.allCases.map(\.title))
+        let recognition = NSTextField(labelWithString: RecognitionModel.qwen.title)
         correction.addItems(withTitles: correctionModels.map(\.title))
         correction.item(withTitle: DictationCorrectionModel.omni.title)?.toolTip = "约 20 GB。仅在松开听写键后本地复核录音。"
         language.addItems(withTitles: ["自动", "中文", "English"])
@@ -83,7 +86,7 @@ import SpeechFoundation
                                   (language, "语言"), (vocabulary, "词汇提示")] {
             control.setAccessibilityLabel(label)
         }
-        for control in [recognition, correction, language, gpu, voiceIsolation, automaticVocabulary] {
+        for control in [correction, language, gpu, voiceIsolation, automaticVocabulary] {
             control.target = self
             control.action = #selector(changed)
         }
@@ -130,8 +133,9 @@ import SpeechFoundation
                                        separator, voiceSection, permissionHeading, keyboard, permissions])
         #if DEBUG
         if correctionModels.contains(.omni) {
-            let context = NSButton(title: "查看 Omni 上下文", target: self, action: #selector(showOmniContext))
-            stack.insertArrangedSubview(context, at: 5)
+            correctionContext.target = self
+            correctionContext.action = #selector(showOmniContext)
+            stack.insertArrangedSubview(correctionContext, at: 5)
         }
         #endif
         stack.orientation = .vertical
@@ -184,7 +188,7 @@ import SpeechFoundation
         let model = settings.model
         let recognitionStatus = setup.status(for: model.rawValue)
         let activityGroup = LocalModels.qwenVoiceActivityGroup
-        if model == .qwen, recognitionStatus == .ready,
+        if recognitionStatus == .ready,
            let activityStatus = setup.statusIfAvailable(for: activityGroup), activityStatus != .ready {
             recognitionDownload.render("Qwen 人声检测", status: activityStatus)
             recognitionDownload.onRetry = { [weak self] in self?.onRetryModel?(activityGroup) }
@@ -283,7 +287,6 @@ import SpeechFoundation
     private func load(_ settings: DictationSettings) {
         trigger = settings.trigger
         refreshTriggerControls()
-        recognition.selectItem(at: RecognitionModel.allCases.firstIndex(of: settings.model) ?? 0)
         correction.selectItem(withTitle: correctionModels.contains(settings.correctionModel)
             ? settings.correctionModel.title : DictationCorrectionModel.off.title)
         language.selectItem(at: RecognitionLanguage.allCases.firstIndex(of: settings.language) ?? 0)
@@ -292,22 +295,31 @@ import SpeechFoundation
         automaticVocabulary.isEnabled = correctionModels.contains(.omni) || settings.learnsVocabulary
         gpu.state = settings.usesGPU ? .on : .off
         voiceIsolation.state = settings.usesVoiceIsolation ? .on : .off
+        updateOmniControls(settings)
+    }
+
+    private func updateOmniControls(_ settings: DictationSettings) {
+        let supportsOmni = correctionModels.contains(.omni)
+        gpu.isHidden = !supportsOmni || settings.omniDownloadGroup == nil
+        #if DEBUG
+        correctionContext.isHidden = !supportsOmni || settings.correctionModel != .omni
+        #endif
     }
 
     func controlTextDidChange(_ notification: Notification) { changed() }
 
     @objc private func changed() {
-        guard recognition.indexOfSelectedItem >= 0, language.indexOfSelectedItem >= 0,
+        guard language.indexOfSelectedItem >= 0,
               correctionModels.indices.contains(correction.indexOfSelectedItem) else { return }
         var selected = DictationSettings()
         selected.trigger = trigger
-        selected.model = RecognitionModel.allCases[recognition.indexOfSelectedItem]
         selected.language = RecognitionLanguage.allCases[language.indexOfSelectedItem]
         selected.correctionModel = correctionModels[correction.indexOfSelectedItem]
         selected.vocabulary = String(vocabulary.stringValue.prefix(240))
         selected.learnsVocabulary = automaticVocabulary.state == .on
         selected.usesGPU = gpu.state == .on
         selected.usesVoiceIsolation = voiceIsolation.state == .on
+        updateOmniControls(selected)
         onChange?(selected)
     }
 }

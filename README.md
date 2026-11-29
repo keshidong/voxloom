@@ -43,7 +43,7 @@ https://github.com/user-attachments/assets/ba8e347f-90a5-4c69-8527-2a99a8ff8b53
 
 ## 模型与隐私
 
-- **转写**默认使用本地 Qwen3-ASR 1.7B（4-bit）。支持中文、英文、自动语言识别和词汇提示。
+- **转写**使用本地 Qwen3-ASR 1.7B（4-bit）。支持中文、英文、自动语言识别和词汇提示。旧版选用 Whisper 时，升级后会切换到 Qwen3-ASR。
 - **音频复核**默认关闭。提供 Qwen3-Omni 的版本可在设置中启用，下载约 19.9 GB。复核结合录音、初稿和目标窗口中最多 300 个清理后的词汇。
 
 在 M2 Pro 上的历史采样中，App 与已加载的 Qwen ASR 合计约占用 1.92 GiB 内存。Omni 的资源占用待独立测量。

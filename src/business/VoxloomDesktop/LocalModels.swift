@@ -26,22 +26,11 @@ struct LocalModels {
     }
 
     func recognizer(for settings: DictationSettings) -> any SpeechRecognizer {
-        let weight: String
-        switch settings.model {
-        case .qwen:
-            return QwenASRRecognizer(configuration: .init(executable: file("qwen-asr-runtime/qwen-asr"),
-                model: weightFile("Qwen3-ASR-1.7B-4bit", group: settings.model.rawValue),
-                voiceActivity: .init(executable: file("vad-speech-segments"),
-                    model: weightFile("ggml-silero-v5.1.2.bin", group: Self.qwenVoiceActivityGroup),
-                    workerExecutable: file("voxloom-vad"))))
-        case .whisperTurbo: weight = "ggml-large-v3-turbo-q5_0.bin"
-        case .whisperBase: weight = "ggml-base.bin"
-        case .whisperTiny: weight = "ggml-tiny.bin"
-        }
-        let group = settings.model.rawValue
-        return WhisperRecognizer(configuration: .init(executable: file("whisper-cli"), model: weightFile(weight, group: group),
-            useGPU: settings.usesGPU, vadModel: weightFile("ggml-silero-v5.1.2.bin", group: group),
-            flashAttention: settings.usesGPU))
+        QwenASRRecognizer(configuration: .init(executable: file("qwen-asr-runtime/qwen-asr"),
+            model: weightFile("Qwen3-ASR-1.7B-4bit", group: settings.model.rawValue),
+            voiceActivity: .init(executable: file("vad-speech-segments"),
+                model: weightFile("ggml-silero-v5.1.2.bin", group: Self.qwenVoiceActivityGroup),
+                workerExecutable: file("voxloom-vad"))))
     }
 
     var supportsOmni: Bool {

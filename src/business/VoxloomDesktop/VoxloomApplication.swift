@@ -276,8 +276,6 @@ import SpeechFoundation
             value.save(to: defaults)
             if previous.trigger != value.trigger { monitor?.setTrigger(value.trigger) }
             flow.apply(value)
-            if previous.model != value.model { modelPreparation?.cancel(previous.model.rawValue) }
-            if value.model != .qwen { modelPreparation?.cancel(LocalModels.qwenVoiceActivityGroup) }
             if previous.omniDownloadGroup != value.omniDownloadGroup, let group = previous.omniDownloadGroup {
                 modelPreparation?.cancel(group)
             }
@@ -359,7 +357,7 @@ import SpeechFoundation
 
     private func prepareQwenVoiceActivityDownload(retry: Bool = false) {
         let group = LocalModels.qwenVoiceActivityGroup
-        guard flow.settings.model == .qwen, let modelPreparation,
+        guard let modelPreparation,
               modelPreparation.status(for: RecognitionModel.qwen.rawValue) == .ready,
               modelPreparation.statusIfAvailable(for: group) != nil else { return }
         modelPreparation.prepare(group, retry: retry)

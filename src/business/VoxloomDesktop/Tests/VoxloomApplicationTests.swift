@@ -819,8 +819,9 @@ import Testing
             app.overlay.panel.orderOut(nil)
         }
         let content = try #require(app.settingsWindow.window?.contentView)
+        #expect(app.settingsWindow.gpu.isHiddenOrHasHiddenAncestor)
         #if DEBUG
-        #expect((findButton(labeled: "查看 Omni 上下文", in: content) != nil) == (model == .omni))
+        #expect(findButton(labeled: "查看纠错模型上下文", in: content)?.isHiddenOrHasHiddenAncestor != false)
         #endif
         #expect(!containsLabel("\(model.title) 等待下载", in: content))
         let startupDeadline = ContinuousClock.now.advanced(by: .seconds(2))
@@ -841,6 +842,7 @@ import Testing
         correction.selectItem(withTitle: model.title)
         let correctionAction = try #require(correction.action)
         correction.sendAction(correctionAction, to: correction.target)
+        #expect(!app.settingsWindow.gpu.isHiddenOrHasHiddenAncestor)
 
         let optionalDeadline = ContinuousClock.now.advanced(by: .seconds(2))
         while !containsLabel("\(model.title) 下载中 50%", in: content) && ContinuousClock.now < optionalDeadline {
@@ -870,7 +872,8 @@ import Testing
         #expect(containsLabel("\(model.title) 已就绪", in: content))
         #if DEBUG
         if model == .omni {
-            let contextButton = try #require(findButton(labeled: "查看 Omni 上下文", in: content))
+            let contextButton = try #require(findButton(labeled: "查看纠错模型上下文", in: content))
+            #expect(!contextButton.isHiddenOrHasHiddenAncestor)
             contextButton.performClick(nil)
             let contextWindow = NSApp.windows.first { $0.title == "最近一次 Omni 上下文" && $0.isVisible }
             #expect(contextWindow != nil)
@@ -881,6 +884,17 @@ import Testing
                 contextWindow.orderOut(nil)
             }
         }
+        #endif
+        correction.selectItem(withTitle: DictationCorrectionModel.off.title)
+        correction.sendAction(correctionAction, to: correction.target)
+        #expect(app.settingsWindow.gpu.isHiddenOrHasHiddenAncestor)
+        #if DEBUG
+        #expect(findButton(labeled: "查看纠错模型上下文", in: content)?.isHiddenOrHasHiddenAncestor != false)
+        #endif
+        app.settingsWindow.automaticVocabulary.performClick(nil)
+        #expect(!app.settingsWindow.gpu.isHiddenOrHasHiddenAncestor)
+        #if DEBUG
+        #expect(findButton(labeled: "查看纠错模型上下文", in: content)?.isHiddenOrHasHiddenAncestor != false)
         #endif
         await app.stop()
     }
@@ -918,10 +932,7 @@ import Testing
         let settingsContent = try #require(app.settingsWindow.window?.contentView)
         #expect(findButton(labeled: "启用全局快捷键", in: settingsContent) == nil)
         #expect(findButton(labeled: "允许跨应用插入", in: settingsContent) == nil)
-        app.settingsWindow.recognition.selectItem(at: 2)
-        let action = try #require(app.settingsWindow.recognition.action)
-        app.settingsWindow.recognition.sendAction(action, to: app.settingsWindow.recognition.target)
-        #expect(DictationSettings(defaults: defaults).model == .whisperBase)
+        #expect(containsLabel("Qwen3-ASR 1.7B", in: settingsContent))
         app.settingsWindow.vocabulary.stringValue = "Voxloom"
         app.settingsWindow.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
         #expect(DictationSettings(defaults: defaults).vocabulary == "Voxloom")
