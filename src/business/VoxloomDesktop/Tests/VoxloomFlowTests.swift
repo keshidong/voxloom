@@ -62,6 +62,22 @@ import Testing
         await flow.shutdown()
     }
 
+    @Test func dictationWithCorrectionOffSkipsReviewAndWindowContext() async throws {
+        let capture = FlowCapture()
+        let flow = VoxloomFlow(settings: .init(), capture: { capture }, recognizer: { _ in FlowRecognizer() },
+            insertion: .init(foregroundTarget: { 101 }, canPost: { false }, paste: { _, _ in false },
+                applicationInfo: { _ in Issue.record("Correction is off"); return nil },
+                readApplicationContext: { _ in Issue.record("Correction is off"); return "" }),
+            audioReviewer: { _ in
+                Issue.record("Correction is off")
+                return FlowAudioReviewer()
+            })
+
+        try await recordShortClip(in: flow, capture: capture)
+        #expect(flow.state?.text == "语音草稿")
+        await flow.shutdown()
+    }
+
     @Test func consecutiveDictationsReuseTheLoadedEngineAndApplyNewRecognitionOptions() async throws {
         let capture = FlowCapture()
         let recognizer = ResidentFlowRecognizer()
@@ -84,39 +100,10 @@ import Testing
         #expect(await !recognizer.loaded)
     }
 
-    @Test func switchingModelsReleasesThePreviousEngineBeforeTheNextRecording() async throws {
-        let capture = FlowCapture()
-        let qwen = ResidentFlowRecognizer()
-        let whisper = ResidentFlowRecognizer()
-        let flow = VoxloomFlow(settings: .init(), capture: { capture },
-            recognizer: { $0.model == .qwen ? qwen : whisper },
-            insertion: .init(foregroundTarget: { 101 }, canPost: { false }, paste: { _, _ in false }))
-
-        func record(using model: RecognitionModel) async throws {
-            var settings = flow.settings
-            settings.model = model
-            flow.apply(settings)
-            try await recordShortClip(in: flow, capture: capture)
-        }
-
-        try await record(using: .qwen)
-        #expect(await qwen.loaded)
-        try await record(using: .whisperTiny)
-        #expect(await !qwen.loaded)
-        #expect(await whisper.loaded)
-        try await record(using: .qwen)
-        #expect(await !whisper.loaded)
-        #expect(await qwen.loads == 2)
-        await flow.shutdown()
-        #expect(await !qwen.loaded)
-    }
-
-    @Test(arguments: [RecognitionModel.qwen, .whisperTurbo])
-    func limitsManualVocabularyForTheSelectedEngine(model: RecognitionModel) async throws {
+    @Test func limitsManualVocabularyForQwenRecognition() async throws {
         let capture = FlowCapture()
         let recognizer = ContextSinkRecognizer()
         var settings = DictationSettings()
-        settings.model = model
         let terms = ["Voxloom"] + (0..<55).map { "词汇编号\($0)" }
         settings.vocabulary = terms.joined(separator: " ")
         let flow = VoxloomFlow(settings: settings, capture: { capture }, recognizer: { _ in recognizer },
@@ -131,8 +118,7 @@ import Testing
 
         let prompt = try #require(await recognizer.contexts.first)
         let included = prompt.split(whereSeparator: \.isWhitespace).map(String.init)
-        let limit = model == .qwen ? 512 : 192
-        #expect(prompt.utf8.count <= limit)
+        #expect(prompt.utf8.count <= 512)
         #expect(included.first == "Voxloom")
         #expect(included == Array(terms.prefix(included.count)))
         await flow.shutdown()
@@ -196,12 +182,12 @@ import Testing
         flow.edit("已改草稿", basedOn: "语音草稿")
 
         field = 2
-        flow.handle(.confirm)
+        flow.insertDraft()
         #expect(posted.isEmpty)
         #expect(flow.notice == InsertionError.targetChanged.localizedDescription)
         #expect(flow.state?.phase == .editing)
         field = 1
-        flow.handle(.confirm)
+        flow.insertDraft()
         #expect(posted == ["已改草稿"])
         await flow.shutdown()
     }
@@ -221,7 +207,7 @@ import Testing
         try await reaches { flow.canStart }
         #expect(posted.isEmpty)
 
-        flow.handle(.confirm)
+        flow.insertDraft()
         #expect(posted == ["语音草稿"])
         await flow.shutdown()
     }
@@ -242,7 +228,7 @@ import Testing
         #expect(!flow.confirmSavedDraftWithReturn())
         #expect(posted.isEmpty)
         #expect(flow.state?.text == "语音草稿")
-        flow.handle(.confirm)
+        flow.insertDraft()
         #expect(posted == ["语音草稿"])
         await flow.shutdown()
     }
@@ -277,14 +263,10 @@ import Testing
         await flow.shutdown()
     }
 
-    @Test func holdReleaseAndConfirmInsertTheEditedDraftForTheSelectedModel() async throws {
+    @Test func holdReleaseAndConfirmInsertTheEditedDraft() async throws {
         let fixture = FlowCapture()
-        var settings = DictationSettings()
-        settings.model = .whisperTiny
-        var models: [RecognitionModel] = []
         var inserted: [String] = []
-        let flow = VoxloomFlow(settings: settings, capture: { fixture },
-            recognizer: { models.append($0.model); return FlowRecognizer() },
+        let flow = VoxloomFlow(settings: .init(), capture: { fixture }, recognizer: { _ in FlowRecognizer() },
             insertion: .init(foregroundTarget: { 101 }, canPost: { true },
                 paste: { text, _ in inserted.append(text); return true }))
         flow.handle(.start)
@@ -295,11 +277,10 @@ import Testing
         try await reaches { flow.canInsert }
         #expect(fixture.receive == nil)
         #expect(flow.state?.text == "语音草稿")
-        #expect(models == [.whisperTiny])
         flow.edit("已改草稿", basedOn: "语音草稿")
-        flow.handle(.confirm)
+        flow.insertDraft()
         #expect(inserted == ["已改草稿"])
-        flow.handle(.confirm)
+        flow.insertDraft()
         #expect(inserted.count == 1)
         await flow.shutdown()
     }
@@ -334,7 +315,7 @@ import Testing
         flow.clearOrCancel()
         try await reaches { capture.receive == nil && flow.canStart }
         #expect(flow.state?.text == combined)
-        flow.handle(.confirm)
+        flow.insertDraft()
         #expect(posted == [combined])
         try await recordOneSegment()
         #expect(flow.state?.text == "语音草稿")

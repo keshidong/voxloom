@@ -30,8 +30,12 @@ class AppPreparationTest(unittest.TestCase):
             # Stand-ins for the resource installation and app build boundaries.
             shell = """
                 bash() {
-                    if [ "$1" = scripts/prepare-whisper.sh ] && [ "${2:-}" != --runtime-only ]; then
-                        touch .runtime/whisper-weights
+                    if [ "$1" = scripts/prepare-whisper.sh ]; then
+                        case "${2:-}" in
+                            --runtime-only) ;;
+                            silero-v5.1.2) touch .runtime/vad-weights ;;
+                            *) echo "unavailable legacy speech weights: $2" >&2; return 1 ;;
+                        esac
                     fi
                 }
                 shasum() { echo '46dbc998c9d1d48111267c40741dd3200f2e5bcf4075f8c4c97f4451160dce50  asr_zh.wav'; }
@@ -55,7 +59,7 @@ class AppPreparationTest(unittest.TestCase):
             subprocess.run(command, cwd=root, check=True, capture_output=True, text=True)
 
             self.assertTrue((root / ".runtime/qwen-asr-runtime").is_dir())
-            self.assertEqual((root / ".runtime/whisper-weights").exists(), includes_weights)
+            self.assertEqual((root / ".runtime/vad-weights").exists(), includes_weights)
             self.assertEqual((root / ".runtime/qwen-weights").exists(), includes_weights)
             self.assertEqual([app.name for app in root.glob("*.app")], [app_name] if app_name else [])
 

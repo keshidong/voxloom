@@ -327,7 +327,7 @@ import Testing
         try #require(findButton(in: textContent, labeled: "收起草稿")).performClick(nil)
         #expect(livePreview(in: textContent)?.stringValue == flow.state?.text)
         canPost = true
-        flow.handle(.confirm)
+        flow.insertDraft()
         overlay.render(flow, availability: .init(canInsert: canPost))
         #expect(livePreview(in: textContent) == nil)
         #expect(!textWindow.isVisible)

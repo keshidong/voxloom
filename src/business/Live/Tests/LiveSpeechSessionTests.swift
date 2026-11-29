@@ -12,6 +12,7 @@ import RxSwift
     var startError: (any Error)?
     var holdPermission = false
     var heldPermission: CheckedContinuation<Void, Never>?
+    var releaseTailDelay: DispatchTimeInterval?
     func requestAccess() async throws {
         if let permissionError { throw permissionError }
         if holdPermission { await withCheckedContinuation { heldPermission = $0 } }
@@ -34,6 +35,31 @@ actor FixedRecognizer: SpeechRecognizer {
 }
 
 @MainActor struct LiveSpeechSessionTests {
+    @Test func aNormalStopIncludesTheLastMicrophonePacketInFinalRecognition() async throws {
+        let capture = FakeCapture()
+        capture.releaseTailDelay = .milliseconds(150)
+        let origin = Date(timeIntervalSince1970: 0)
+        let clock = HistoricalScheduler(initialClock: origin)
+        let recognizer = AudioRecorder()
+        let session = LiveSpeechSession(capture: capture, scheduler: clock)
+        session.start(recognizer: recognizer)
+        try await waitUntil { session.state.phase == .recording }
+        let first: [Int16] = [1000, -1000]
+        let last: [Int16] = [2000, -2000]
+        capture.sink?(first)
+        try await waitUntil { session.state.samples == first }
+
+        session.stop()
+        clock.advanceTo(origin.addingTimeInterval(0.14))
+        capture.sink?(last)
+        clock.advanceTo(origin.addingTimeInterval(0.15))
+
+        try await waitUntil { session.state.phase == .idle }
+        #expect(await recognizer.clips == [first + last])
+        #expect(capture.stopped)
+        await session.shutdown()
+    }
+
     @Test(arguments: [true, false])
     func isolatedPreviewUsesFilteredAudioAndStillFinalizesTheOriginalRecording(previewAvailable: Bool) async throws {
         let capture = FakeCapture()
@@ -170,20 +196,32 @@ actor FixedRecognizer: SpeechRecognizer {
 
     @Test func captureCompletionFlushesAndCancelRejectsDelayedAudio() async throws {
         let capture = FakeCapture()
-        let session = LiveSpeechSession(capture: capture)
+        let clock = HistoricalScheduler(initialClock: Date(timeIntervalSince1970: 0))
+        let session = LiveSpeechSession(capture: capture, scheduler: clock)
         session.start(recognizer: FixedRecognizer())
         try await waitUntil { session.state.phase == .recording }
         session.start(recognizer: FixedRecognizer())
         capture.sink?([1000, -1000])
         capture.ended?(nil)
         try await waitUntil { session.state.phase == .idle && !session.state.text.isEmpty }
-        session.start(recognizer: FixedRecognizer())
+        let cancelledRecognizer = AudioRecorder()
+        capture.releaseTailDelay = .milliseconds(150)
+        session.start(recognizer: cancelledRecognizer)
         try await waitUntil { session.state.phase == .recording }
+        let oldSink = try #require(capture.sink)
+        session.stop()
         session.cancel()
         try await waitUntil { session.state.phase == .idle }
-        capture.sink?([2000])
+        session.start(recognizer: FixedRecognizer())
+        try await waitUntil { session.state.phase == .recording }
+        clock.advanceTo(clock.clock.addingTimeInterval(0.2))
+        oldSink([2000])
+        capture.sink?([1000])
+        try await waitUntil { session.state.samples.contains(1000) }
+        #expect(session.state.phase == .recording)
+        #expect(session.state.samples == [1000])
+        #expect(await cancelledRecognizer.clips.isEmpty)
         await session.shutdown()
-        #expect(session.state.samples.isEmpty)
     }
 
     @Test func quittingDoesNotWaitForAnUnansweredSystemPermissionDialog() async throws {

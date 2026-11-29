@@ -38,7 +38,7 @@ import Testing
         let origin = Date(timeIntervalSince1970: 0)
         let clock = HistoricalScheduler(initialClock: origin)
         var actions: [FunctionKeyGesture.Action] = []
-        let input = DictationKeyInput(scheduler: clock, canConfirm: { false }, action: { actions.append($0) })
+        let input = DictationKeyInput(scheduler: clock, action: { actions.append($0) })
         var filter: ((NSEvent) -> Bool)?
         let monitor = DictationKeyMonitor(input: input, isTrusted: { true }, filterGlobal: { handler, _ in
             filter = handler
@@ -101,7 +101,7 @@ import Testing
         let clock = HistoricalScheduler(initialClock: origin)
         var actions: [FunctionKeyGesture.Action] = []
         var shortcuts: [DictationKeyInput.RecordingShortcut] = []
-        let input = DictationKeyInput(scheduler: clock, canConfirm: { false }, recordingShortcut: {
+        let input = DictationKeyInput(scheduler: clock, recordingShortcut: {
             shortcuts.append($0)
             return true
         }, action: { actions.append($0) })
@@ -144,7 +144,7 @@ import Testing
         let origin = Date(timeIntervalSince1970: 0)
         let clock = HistoricalScheduler(initialClock: origin)
         var actions: [FunctionKeyGesture.Action] = []
-        let input = DictationKeyInput(scheduler: clock, canConfirm: { false }, action: { actions.append($0) })
+        let input = DictationKeyInput(scheduler: clock, action: { actions.append($0) })
         var observer: ((NSEvent) -> Void)?
         let monitor = DictationKeyMonitor(input: input, isTrusted: { true }, observeGlobal: { handler in
             observer = handler
@@ -188,7 +188,7 @@ import Testing
         let clock = HistoricalScheduler(initialClock: initial)
         var actions: [FunctionKeyGesture.Action] = []
         var edited = false
-        let input = DictationKeyInput(scheduler: clock, canConfirm: { false },
+        let input = DictationKeyInput(scheduler: clock,
             recordingShortcut: { edited = $0 == .edit; return edited }, action: { actions.append($0) })
         var filter: ((NSEvent) -> Bool)?
         let monitor = DictationKeyMonitor(input: input, isTrusted: { true }, filterGlobal: { handler, _ in
@@ -230,7 +230,7 @@ import Testing
         let clock = HistoricalScheduler(initialClock: initial)
         var actions: [FunctionKeyGesture.Action] = []
         var shortcuts: [DictationKeyInput.RecordingShortcut] = []
-        let input = DictationKeyInput(scheduler: clock, canConfirm: { false }, recordingShortcut: {
+        let input = DictationKeyInput(scheduler: clock, recordingShortcut: {
             shortcuts.append($0)
             return true
         }, action: { actions.append($0) })
@@ -261,27 +261,27 @@ import Testing
         #expect(!deliver(try keyEvent(.keyDown, key: kVK_ANSI_E)))
     }
 
-    @Test func cancelChordPreventsReleaseFromStoppingOrConfirmingTheDraft() throws {
+    @Test func cancelChordPreventsReleaseFromStoppingTheRecording() throws {
         _ = NSApplication.shared
         let initial = Date(timeIntervalSince1970: 0)
         let clock = HistoricalScheduler(initialClock: initial)
         var actions: [FunctionKeyGesture.Action] = []
         var shortcuts: [DictationKeyInput.RecordingShortcut] = []
-        let input = DictationKeyInput(scheduler: clock, canConfirm: { true }, recordingShortcut: {
+        let input = DictationKeyInput(scheduler: clock, recordingShortcut: {
             shortcuts.append($0)
             return true
         }, action: { actions.append($0) })
-        input.changed(down: true, at: 0)
+        input.changed(down: true)
         clock.advanceTo(initial.addingTimeInterval(0.2))
         #expect(input.handle(.cancel))
         #expect(!input.handle(.edit))
-        input.changed(down: false, at: 0.22)
+        input.changed(down: false)
         #expect(actions == [.start])
         #expect(shortcuts == [.cancel])
 
-        input.changed(down: true, at: 0.3)
+        input.changed(down: true)
         clock.advanceTo(initial.addingTimeInterval(0.5))
-        input.changed(down: false, at: 0.51)
+        input.changed(down: false)
         #expect(actions == [.start, .start, .stop])
     }
 
@@ -290,7 +290,7 @@ import Testing
         let initial = Date(timeIntervalSince1970: 0)
         let clock = HistoricalScheduler(initialClock: initial)
         var events: [FunctionKeyGesture.Action] = []
-        let input = DictationKeyInput(scheduler: clock, canConfirm: { false }, action: { events.append($0) })
+        let input = DictationKeyInput(scheduler: clock, action: { events.append($0) })
         var trusted = false
         var globalHandler: ((NSEvent) -> Void)?
         let monitor = DictationKeyMonitor(input: input, isTrusted: { trusted }, observeGlobal: { handler in
@@ -348,60 +348,45 @@ import Testing
         let origin = Date(timeIntervalSince1970: 0)
         let clock = HistoricalScheduler(initialClock: origin)
         var events: [FunctionKeyGesture.Action] = []
-        let input = DictationKeyInput(scheduler: clock, canConfirm: { true }, action: { events.append($0) })
-        input.changed(down: true, at: 0)
-        input.changed(down: false, at: 0.05)
+        let input = DictationKeyInput(scheduler: clock, action: { events.append($0) })
+        input.changed(down: true, waitsForHold: true)
+        input.changed(down: false)
         clock.advanceTo(origin.addingTimeInterval(0.19))
         #expect(events.isEmpty)
-        input.changed(down: true, at: 0.2)
-        input.changed(down: false, at: 0.25)
-        #expect(events == [.confirm])
-        input.changed(down: true, at: 0.3)
-        input.changed(down: true, at: 0.35)
+        input.changed(down: true, waitsForHold: true)
+        input.changed(down: false)
+        #expect(events.isEmpty)
+        input.changed(down: true, waitsForHold: true)
+        input.changed(down: true, waitsForHold: true)
         clock.advanceTo(origin.addingTimeInterval(0.5))
-        #expect(events == [.confirm, .start])
+        #expect(events == [.start])
         input.interrupt()
-        #expect(events == [.confirm, .start, .interrupted])
+        #expect(events == [.start, .interrupted])
     }
 
-    @Test func fnChordsCannotStartDictationOrCombineWithATap() throws {
-        let origin = Date(timeIntervalSince1970: 0)
-        let clock = HistoricalScheduler(initialClock: origin)
+    @Test func fnStartsImmediatelyAndAnUnrelatedChordInterruptsTheHold() throws {
         var actions: [FunctionKeyGesture.Action] = []
-        let input = DictationKeyInput(scheduler: clock, canConfirm: { true }, action: { actions.append($0) })
+        let input = DictationKeyInput(action: { actions.append($0) })
         let monitor = DictationKeyMonitor(input: input, isTrusted: { false })
         let press = try keyEvent(.flagsChanged, key: kVK_Function, flags: .function)
         let release = try keyEvent(.flagsChanged, key: kVK_Function)
         let letter = try keyEvent(.keyDown, key: kVK_ANSI_E)
 
         monitor.receive(press)
-        monitor.receive(letter)
-        clock.advanceTo(origin.addingTimeInterval(0.2))
-        #expect(actions.isEmpty)
-        monitor.receive(release)
-
-        monitor.receive(press)
-        monitor.receive(release)
-        #expect(actions.isEmpty)
-
-        monitor.receive(try keyEvent(.flagsChanged, key: kVK_Function, flags: [.function, .shift]))
-        clock.advanceTo(origin.addingTimeInterval(0.4))
-        #expect(actions.isEmpty)
-        monitor.receive(try keyEvent(.flagsChanged, key: kVK_Function, flags: .shift))
-
-        monitor.receive(press)
-        clock.advanceTo(origin.addingTimeInterval(0.6))
         #expect(actions == [.start])
         monitor.receive(letter)
+        monitor.receive(release)
+        #expect(actions == [.start, .interrupted])
+
+        monitor.receive(try keyEvent(.flagsChanged, key: kVK_Function, flags: [.function, .shift]))
+        monitor.receive(try keyEvent(.flagsChanged, key: kVK_Function, flags: .shift))
         #expect(actions == [.start, .interrupted])
     }
 
-    @Test func localAppKitEventsUseTheSameFnGesturesWithoutGlobalPermission() throws {
+    @Test func twoQuickFnPressesOnlyStartAndStopRecordingThroughLocalAppKit() throws {
         let app = NSApplication.shared
-        let origin = Date(timeIntervalSince1970: 0)
-        let clock = HistoricalScheduler(initialClock: origin)
         var actions: [FunctionKeyGesture.Action] = []
-        let input = DictationKeyInput(scheduler: clock, canConfirm: { true }, action: { actions.append($0) })
+        let input = DictationKeyInput(action: { actions.append($0) })
         let monitor = DictationKeyMonitor(input: input, isTrusted: { false })
         monitor.start()
         defer { monitor.stop() }
@@ -410,17 +395,13 @@ import Testing
             app.sendEvent(try keyEvent(type, key: key, flags: flags, at: time))
         }
 
-        try send(.flagsChanged, key: kVK_Function, flags: .function, at: 1)
-        try send(.keyDown, key: kVK_ANSI_K, flags: .function, at: 1.05)
-        clock.advanceTo(origin.addingTimeInterval(0.2))
-        try send(.flagsChanged, key: kVK_Function, flags: [], at: 1.2)
-        #expect(actions.isEmpty)
-
         try send(.flagsChanged, key: kVK_Function, flags: .function, at: 2)
+        #expect(actions == [.start])
         try send(.flagsChanged, key: kVK_Function, flags: [], at: 2.05)
+        #expect(actions == [.start, .stop])
         try send(.flagsChanged, key: kVK_Function, flags: .function, at: 2.2)
         try send(.flagsChanged, key: kVK_Function, flags: [], at: 2.25)
-        #expect(actions == [.confirm])
+        #expect(actions == [.start, .stop, .start, .stop])
     }
 
     @Test func anEditableSelectionIsReplacedAndTheClipboardIsRestored() {

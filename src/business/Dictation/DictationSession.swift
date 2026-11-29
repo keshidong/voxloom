@@ -78,6 +78,12 @@ public struct DictationState: Sendable, Equatable {
 
     public func start(recognizer: any SpeechRecognizer, options: RecognitionOptions = .init()) {
         guard state.phase == .editing else { return }
+        if let limit = recognitionPromptByteLimit, let hints = DictationVocabularyList(options.context) {
+            vocabulary = hints.formatted()
+            live.start(recognizer: recognizer,
+                       options: .init(language: options.language, context: hints.formatted(byteLimit: limit)))
+            return
+        }
         vocabulary = options.context
         let recognitionOptions = recognitionPromptByteLimit.map { limit in
             RecognitionOptions(language: options.language, context: Self.boundedVocabulary(options.context, byteLimit: limit))
@@ -98,7 +104,7 @@ public struct DictationState: Sendable, Equatable {
         return vocabulary.joined(separator: " ")
     }
 
-    public func stop() { live.stop() }
+    public func stop(collectingTail: Bool = true) { live.stop(collectingTail: collectingTail) }
 
     /// Stops capture and waits for the configured correction before automatic insertion.
     public func stopForAutomaticInsertion() {
@@ -152,7 +158,7 @@ public struct DictationState: Sendable, Equatable {
         switch live.state.phase {
         case .idle: state.phase = .confirmed
         case .authorizing: live.cancel()
-        case .recording: live.stop()
+        case .recording: live.stop(collectingTail: false)
         case .finishing: break
         }
         publish()

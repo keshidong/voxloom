@@ -21,16 +21,6 @@ import SpeechInput
         var returnTarget: CaretInsertion.Destination?
         var opensEditor = false
     }
-    private struct RecognitionEngine: Equatable {
-        let model: RecognitionModel
-        let usesGPU: Bool
-
-        init(_ settings: DictationSettings) {
-            model = settings.model
-            usesGPU = settings.model != .qwen && settings.usesGPU
-        }
-    }
-
     private(set) var settings: DictationSettings
     var state: DictationState? { session?.state }
     private(set) var notice: String?
@@ -61,7 +51,7 @@ import SpeechInput
     private var observation: (any Disposable)?
     private var startup: Task<Void, Never>?
     private var enginePreparation: Task<Void, Never>?
-    private var activeEngine: (configuration: RecognitionEngine, recognizer: any SpeechRecognizer)?
+    private var activeRecognizer: (any SpeechRecognizer)?
     private var heldRecording: HeldRecording?
     private var editedTarget: CapturedTarget?
     private var pendingReturnTarget: CaretInsertion.Destination?
@@ -98,7 +88,6 @@ import SpeechInput
             begin(capture(), from: source)
         case .stop: stopRecording(from: source, automatic: true)
         case .interrupted: stopRecording(from: source, automatic: false)
-        case .confirm: insertDraft()
         }
     }
 
@@ -134,9 +123,8 @@ import SpeechInput
     func frontmostApplicationChanged() { vocabularySampling?.frontmostChanged() }
 
     func prepareForFirstRecording() {
-        guard canStart, settings.model == .qwen, activeEngine == nil, recognitionAvailable(settings) else { return }
-        let recognizer = makeRecognizer(settings)
-        activeEngine = (RecognitionEngine(settings), recognizer)
+        guard canStart, activeRecognizer == nil, recognitionAvailable(settings) else { return }
+        let recognizer = recognizer(for: settings)
         vocabularyLearning?.setForegroundActive(true)
         enginePreparation = Task(priority: .utility) { [weak self] in
             await recognizer.prepare()
@@ -215,7 +203,7 @@ import SpeechInput
         if existingText.isEmpty { vocabularySampling?.resetDraft() }
         let vocabulary = vocabularyLearning?.recognitionContext(manual: selected.vocabulary,
             byteLimit: selected.model.promptByteLimit) ?? selected.vocabulary
-        let reviewer = audioReviewer(selected)
+        let reviewer = selected.correctionModel == .off ? nil : audioReviewer(selected)
         let target = insertion.recordingTarget(includeApplication: reviewer != nil)
         let live = LiveSpeechSession(capture: audio, ownsRecognizer: false,
                                      prepareFinalAudio: voiceIsolation?.final, preparePreviewAudio: voiceIsolation?.preview)
@@ -236,8 +224,8 @@ import SpeechInput
         startup = Task { [weak self] in
             await previous?.shutdown()
             guard let self, session === next else { return }
-            if !Task.isCancelled, let provider = await recognizer(for: selected) {
-                next.start(recognizer: provider,
+            if !Task.isCancelled {
+                next.start(recognizer: recognizer(for: selected),
                            options: .init(language: selected.language, context: vocabulary))
             }
             startup = nil
@@ -247,23 +235,20 @@ import SpeechInput
         onChange?()
     }
 
-    private func recognizer(for settings: DictationSettings) async -> (any SpeechRecognizer)? {
-        let configuration = RecognitionEngine(settings)
-        if let activeEngine, activeEngine.configuration == configuration { return activeEngine.recognizer }
-        await releaseRecognizer()
-        guard !Task.isCancelled else { return nil }
+    private func recognizer(for settings: DictationSettings) -> any SpeechRecognizer {
+        if let activeRecognizer { return activeRecognizer }
         let recognizer = makeRecognizer(settings)
-        activeEngine = (configuration, recognizer)
+        activeRecognizer = recognizer
         return recognizer
     }
 
     private func releaseRecognizer() async {
-        let engine = activeEngine
-        activeEngine = nil
+        let recognizer = activeRecognizer
+        activeRecognizer = nil
         let preparation = enginePreparation
         enginePreparation = nil
         preparation?.cancel()
-        await engine?.recognizer.shutdown()
+        await recognizer?.shutdown()
         await preparation?.value
     }
 
@@ -283,10 +268,10 @@ import SpeechInput
         }
         startup?.cancel()
         if opensEditor { onOpenDraft?() }
-        session.stop()
+        session.stop(collectingTail: automatic)
     }
 
-    private func insertDraft() {
+    func insertDraft() {
         guard canInsert, let session else { return }
         pendingReturnTarget = nil
         do {

@@ -88,7 +88,6 @@ def main():
     resources.mkdir(parents=True, exist_ok=True)
     shutil.copy2(build_path / arguments.product, executable / arguments.product)
     source_files = {
-        "whisper-cli": ROOT / ".runtime/whisper-build/bin/whisper-cli",
         "chinese.wav": ROOT / ".runtime/asr_zh.wav",
         "english.wav": ROOT / ".runtime/whisper.cpp-1.8.2/samples/jfk.wav",
         "RxSwift-LICENSE.txt": ROOT / ".runtime/RxSwift-6.10.2/LICENSE.md",
@@ -96,18 +95,21 @@ def main():
         "llama-LICENSE.txt": ROOT / ".runtime/llama.cpp-1.0.0/LICENSE",
         "Qwen-models-LICENSE.txt": ROOT / ".runtime/asr-site/packaging-26.3.dist-info/licenses/LICENSE.APACHE",
     }
-    weights = (
-        "ggml-tiny.bin", "ggml-base.bin", "ggml-silero-v5.1.2.bin", "ggml-large-v3-turbo-q5_0.bin",
-    )
-    demo_text_model = "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+    weights = ("ggml-silero-v5.1.2.bin",)
+    demo_engines = {
+        "whisper-cli": ROOT / ".runtime/whisper-build/bin/whisper-cli",
+        "llama-completion": ROOT / ".runtime/llama-build/bin/llama-completion",
+    }
+    demo_weights = ("ggml-tiny.bin", "ggml-base.bin", "ggml-large-v3-turbo-q5_0.bin",
+                    "Qwen3-4B-Instruct-2507-Q4_K_M.gguf")
     if standalone:
         source_files["vad-speech-segments"] = ROOT / ".runtime/whisper-build/bin/vad-speech-segments"
         source_files["voxloom-vad"] = ROOT / ".runtime/whisper-build/bin/voxloom-vad"
-        (resources / "llama-completion").unlink(missing_ok=True)
-        (resources / demo_text_model).unlink(missing_ok=True)
+        for name in (*demo_engines, *demo_weights):
+            (resources / name).unlink(missing_ok=True)
     else:
-        source_files["llama-completion"] = ROOT / ".runtime/llama-build/bin/llama-completion"
-        weights += (demo_text_model,)
+        source_files.update(demo_engines)
+        weights += demo_weights
     qwen_model = "Qwen3-ASR-1.7B-4bit"
     catalog = "model-downloads.json"
     if arguments.external_models:

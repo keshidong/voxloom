@@ -60,12 +60,25 @@ struct DictationSettingsTests {
         defer { defaults.removePersistentDomain(forName: identifier) }
         #expect(DictationSettings(defaults: defaults) == DictationSettings())
         var settings = DictationSettings()
-        settings.model = .whisperTurbo
         settings.language = .english
-        settings.usesGPU = false
         settings.usesVoiceIsolation = true
         settings.vocabulary = "Core Audio"
         settings.save(to: defaults)
         #expect(DictationSettings(defaults: try #require(UserDefaults(suiteName: identifier))) == settings)
+    }
+
+    @Test(arguments: ["whisperTiny", "whisperBase", "whisperTurbo"])
+    func olderWhisperSelectionsUseQwenAndKeepOtherSettings(savedModel: String) throws {
+        let identifier = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: identifier))
+        defer { defaults.removePersistentDomain(forName: identifier) }
+        defaults.set(["model": savedModel, "language": "en", "vocabulary": "Core Audio",
+                      "correctionModel": "omni", "gpu": false], forKey: "dictation.settings")
+
+        let settings = DictationSettings(defaults: defaults)
+        #expect(settings.model == .qwen)
+        #expect(settings.language == .english)
+        #expect(settings.vocabulary == "Core Audio")
+        #expect(settings.correctionModel == .omni)
     }
 }

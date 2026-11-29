@@ -37,7 +37,7 @@ import SpeechFoundation
     private let makeMonitor: (DictationKeyInput) -> DictationKeyMonitor
     private let keyScheduler: any SchedulerType
     private let replyToQuit: (Bool) -> Void
-    private lazy var input = DictationKeyInput(scheduler: keyScheduler, canConfirm: { [weak self] in self?.flow.canInsert == true },
+    private lazy var input = DictationKeyInput(scheduler: keyScheduler,
         recordingShortcut: { [weak self] shortcut in
             guard let self else { return false }
             switch shortcut {
@@ -46,12 +46,10 @@ import SpeechFoundation
             }
         },
         action: { [weak self] event in self?.receive(event) })
-    private lazy var mouseInput = DictationKeyInput(scheduler: keyScheduler, canConfirm: { false },
+    private lazy var mouseInput = DictationKeyInput(scheduler: keyScheduler,
         action: { [weak self] event in self?.receive(event, from: .mouse) })
     private var monitor: DictationKeyMonitor?
     private var availability = DictationAvailability()
-    private var deferredAccessibility = false
-    private var needsAccessibilityGuide: Bool { !availability.canInsert && !deferredAccessibility }
     private var microphoneAuthorization: MicrophoneCapture.Authorization
     private var microphoneRequest: Task<Void, Never>?
     private var activationObservation: (any NSObjectProtocol)?
@@ -237,14 +235,19 @@ import SpeechFoundation
     }
 
     private func wireControls() {
-        overlay.holdToTalk.onPressChanged = { [weak self] down, timestamp in
-            self?.mouseInput.changed(down: down, at: timestamp)
+        overlay.holdToTalk.onPressChanged = { [weak self] down in
+            guard let self else { return }
+            if down, enrollment.active == nil, permissions.microphoneAuthorization() == .notDetermined {
+                overlay.holdToTalk.cancelPress()
+                enableMicrophone()
+                return
+            }
+            mouseInput.changed(down: down, waitsForHold: true)
         }
         overlay.holdToTalk.onCancelPress = { [weak self] in self?.mouseInput.interrupt() }
         for (control, selector) in [
             (overlay.settings, #selector(showSettings)),
             (overlay.enableAccessibility, #selector(enableAccessibility)),
-            (overlay.deferAccessibility, #selector(deferAccessibility)),
             (overlay.enableMicrophone, #selector(enableMicrophone)), (overlay.retryModelDownload, #selector(retryASR)),
             (overlay.insert, #selector(insertDraft)), (overlay.clear, #selector(clearDraft)),
             (overlay.copy, #selector(copyDraft)), (settingsWindow.enableAccessibility, #selector(enableAccessibility))
@@ -276,12 +279,10 @@ import SpeechFoundation
             value.save(to: defaults)
             if previous.trigger != value.trigger { monitor?.setTrigger(value.trigger) }
             flow.apply(value)
-            if previous.model != value.model { modelPreparation?.cancel(previous.model.rawValue) }
-            if value.model != .qwen { modelPreparation?.cancel(LocalModels.qwenVoiceActivityGroup) }
             if previous.omniDownloadGroup != value.omniDownloadGroup, let group = previous.omniDownloadGroup {
                 modelPreparation?.cancel(group)
             }
-            if previous.learnsVocabulary != value.learnsVocabulary || previous.usesGPU != value.usesGPU {
+            if previous.learnsVocabulary != value.learnsVocabulary {
                 configureVocabularyLearning()
             }
             if !value.usesVoiceIsolation { modelPreparation?.cancel("voiceIsolation") }
@@ -359,7 +360,7 @@ import SpeechFoundation
 
     private func prepareQwenVoiceActivityDownload(retry: Bool = false) {
         let group = LocalModels.qwenVoiceActivityGroup
-        guard flow.settings.model == .qwen, let modelPreparation,
+        guard let modelPreparation,
               modelPreparation.status(for: RecognitionModel.qwen.rawValue) == .ready,
               modelPreparation.statusIfAvailable(for: group) != nil else { return }
         modelPreparation.prepare(group, retry: retry)
@@ -439,9 +440,7 @@ import SpeechFoundation
             if availability.canInsert, microphoneAuthorization == .authorized { hideAccessibilityGuide() }
         }
         let setup: VoiceBarSetup?
-        if needsAccessibilityGuide, flow.canStart {
-            setup = .accessibility
-        } else if microphoneRequest != nil {
+        if microphoneRequest != nil {
             setup = .requestingMicrophone
         } else if microphoneAuthorization != .authorized {
             setup = .microphone(microphoneAuthorization)
@@ -457,15 +456,15 @@ import SpeechFoundation
         if event == .start {
             guard enrollment.active == nil else { return }
             refreshPermissions()
-            guard !needsAccessibilityGuide, microphoneAuthorization == .authorized else {
+            guard microphoneAuthorization == .authorized else {
                 if source == .mouse { overlay.holdToTalk.cancelPress() }
                 else { overlay.show(in: NSScreen.main?.visibleFrame) }
-                if !needsAccessibilityGuide, microphoneAuthorization == .notDetermined { enableMicrophone() }
+                if microphoneAuthorization == .notDetermined { enableMicrophone() }
                 return
             }
             if flow.canStart { enrollment.stopPlayback() }
         }
-        if event == .confirm || (event == .start && flow.canStart) { overlay.finishKeyboardEdit() }
+        if event == .start, flow.canStart { overlay.finishKeyboardEdit() }
         flow.handle(event, from: source)
         if event == .start, source == .keyboard { overlay.show(in: NSScreen.main?.visibleFrame) }
     }
@@ -478,7 +477,10 @@ import SpeechFoundation
         activate()
     }
 
-    @objc private func insertDraft() { receive(.confirm) }
+    @objc private func insertDraft() {
+        overlay.finishKeyboardEdit()
+        flow.insertDraft()
+    }
     @objc private func clearDraft() { flow.clearOrCancel() }
 
     @objc private func copyDraft() {
@@ -503,7 +505,7 @@ import SpeechFoundation
             guide.onOpenSettings = permissions.openAccessibilitySettings
             guide.onRequestMicrophone = { [weak self] in self?.enableMicrophone() }
             guide.onRevealApplication = { [permissions] in permissions.revealAccessibilityApplication(application) }
-            guide.onClose = { [weak self] in self?.deferAccessibility() }
+            guide.onClose = { [weak self] in self?.hideAccessibilityGuide() }
             accessibilityGuide = guide
         }
         accessibilityGuide?.present()
@@ -514,12 +516,6 @@ import SpeechFoundation
                 self?.refreshKeyboardMonitoring()
             }
         }
-    }
-
-    @objc private func deferAccessibility() {
-        deferredAccessibility = true
-        hideAccessibilityGuide()
-        renderOverlay()
     }
 
     private func hideAccessibilityGuide() {

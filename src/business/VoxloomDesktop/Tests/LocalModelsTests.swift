@@ -83,13 +83,8 @@ struct LocalModelsTests {
         #expect(models.audioReviewer(for: settings) == nil)
     }
 
-    @Test func preferencesSelectLocalProviders() {
+    @Test func desktopDictationCreatesAQwenRecognizer() {
         let models = LocalModels(root: FileManager.default.temporaryDirectory)
-        var settings = DictationSettings()
-        #expect(models.recognizer(for: settings) is QwenASRRecognizer)
-        for model in [RecognitionModel.whisperBase, .whisperTiny, .whisperTurbo] {
-            settings.model = model
-            #expect(models.recognizer(for: settings) is WhisperRecognizer)
-        }
+        #expect(models.recognizer(for: .init()) is QwenASRRecognizer)
     }
 }

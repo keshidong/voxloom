@@ -2,7 +2,7 @@ import AppKit
 
 /// Reports the whole mouse press, including a release outside the control.
 @MainActor final class HoldToTalkButton: NSButton {
-    var onPressChanged: ((Bool, TimeInterval) -> Void)?
+    var onPressChanged: ((Bool) -> Void)?
     var onCancelPress: (() -> Void)?
     private var isPressed = false
 
@@ -35,14 +35,14 @@ import AppKit
         guard isEnabled, !isPressed else { return }
         isPressed = true
         highlight(true)
-        onPressChanged?(true, event.timestamp)
+        onPressChanged?(true)
     }
 
     override func mouseDragged(with event: NSEvent) {}
 
     override func mouseUp(with event: NSEvent) {
         guard endPress() else { return }
-        onPressChanged?(false, event.timestamp)
+        onPressChanged?(false)
     }
 
     func cancelPress() {

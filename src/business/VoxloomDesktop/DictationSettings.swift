@@ -1,19 +1,11 @@
 import Foundation
 import SpeechFoundation
 
-enum RecognitionModel: String, CaseIterable {
-    case qwen, whisperTurbo, whisperBase, whisperTiny
+enum RecognitionModel: String {
+    case qwen
 
-    var promptByteLimit: Int { self == .qwen ? 512 : 192 }
-
-    var title: String {
-        switch self {
-        case .qwen: "Qwen3-ASR 1.7B"
-        case .whisperTurbo: "Whisper Turbo"
-        case .whisperBase: "Whisper Base"
-        case .whisperTiny: "Whisper Tiny"
-        }
-    }
+    var promptByteLimit: Int { 512 }
+    var title: String { "Qwen3-ASR 1.7B" }
 }
 
 enum DictationCorrectionModel: String, CaseIterable {
@@ -35,26 +27,22 @@ enum DictationCorrectionModel: String, CaseIterable {
 }
 
 struct DictationSettings: Equatable {
-    var model: RecognitionModel = .qwen
+    let model: RecognitionModel = .qwen
     var trigger: DictationTrigger = .fn
     var language: RecognitionLanguage = .chinese
     var correctionModel: DictationCorrectionModel = .off
-    var usesGPU = true
     var usesVoiceIsolation = false
     var vocabulary = ""
     var learnsVocabulary = false
     var omniDownloadGroup: String? { learnsVocabulary ? DictationCorrectionModel.omni.downloadGroup : correctionModel.downloadGroup }
 
-
     init() {}
 
     init(defaults: UserDefaults) {
         let saved = defaults.dictionary(forKey: Self.key)
-        model = (saved?["model"] as? String).flatMap(RecognitionModel.init(rawValue:)) ?? .qwen
         trigger = DictationTrigger(stored: saved?["trigger"] as? [String: Any]) ?? .fn
         language = (saved?["language"] as? String).flatMap(RecognitionLanguage.init(rawValue:)) ?? language
         correctionModel = (saved?["correctionModel"] as? String).flatMap(DictationCorrectionModel.init(rawValue:)) ?? .off
-        usesGPU = saved?["gpu"] as? Bool ?? true
         usesVoiceIsolation = saved?["voiceIsolation"] as? Bool ?? usesVoiceIsolation
         vocabulary = saved?["vocabulary"] as? String ?? ""
         learnsVocabulary = saved?["learnsVocabulary"] as? Bool ?? false
@@ -64,7 +52,7 @@ struct DictationSettings: Equatable {
         defaults.set([
             "model": model.rawValue, "trigger": trigger.stored, "language": language.rawValue,
             "correctionModel": correctionModel.rawValue,
-            "gpu": usesGPU, "vocabulary": vocabulary,
+            "vocabulary": vocabulary,
             "voiceIsolation": usesVoiceIsolation, "learnsVocabulary": learnsVocabulary
         ], forKey: Self.key)
     }
