@@ -1,11 +1,23 @@
 import Foundation
 import SpeechFoundation
 
-enum RecognitionModel: String {
-    case qwen
+enum RecognitionModel: String, CaseIterable {
+    case qwen, qwen8Bit
 
     var promptByteLimit: Int { 512 }
-    var title: String { "Qwen3-ASR 1.7B" }
+    var title: String {
+        switch self {
+        case .qwen: "Qwen3-ASR 1.7B 4-bit"
+        case .qwen8Bit: "Qwen3-ASR 1.7B 8-bit"
+        }
+    }
+
+    var weightsDirectory: String {
+        switch self {
+        case .qwen: "Qwen3-ASR-1.7B-4bit"
+        case .qwen8Bit: "Qwen3-ASR-1.7B-8bit"
+        }
+    }
 }
 
 enum DictationCorrectionModel: String, CaseIterable {
@@ -27,7 +39,7 @@ enum DictationCorrectionModel: String, CaseIterable {
 }
 
 struct DictationSettings: Equatable {
-    let model: RecognitionModel = .qwen
+    var model: RecognitionModel = .qwen
     var trigger: DictationTrigger = .fn
     var language: RecognitionLanguage = .chinese
     var correctionModel: DictationCorrectionModel = .off
@@ -40,6 +52,7 @@ struct DictationSettings: Equatable {
 
     init(defaults: UserDefaults) {
         let saved = defaults.dictionary(forKey: Self.key)
+        model = (saved?["model"] as? String).flatMap(RecognitionModel.init(rawValue:)) ?? .qwen
         trigger = DictationTrigger(stored: saved?["trigger"] as? [String: Any]) ?? .fn
         language = (saved?["language"] as? String).flatMap(RecognitionLanguage.init(rawValue:)) ?? language
         correctionModel = (saved?["correctionModel"] as? String).flatMap(DictationCorrectionModel.init(rawValue:)) ?? .off

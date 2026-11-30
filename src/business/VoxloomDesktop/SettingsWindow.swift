@@ -3,6 +3,7 @@ import Carbon
 import SpeechFoundation
 
 @MainActor final class SettingsWindow: NSWindowController, NSTextFieldDelegate, NSWindowDelegate {
+    private let recognition = NSPopUpButton()
     let correction = NSPopUpButton()
     let language = NSPopUpButton()
     let vocabulary = NSTextField()
@@ -17,7 +18,10 @@ import SpeechFoundation
     private var triggerMonitor: Any?
     private let permissionStatus = NSTextField(wrappingLabelWithString: "")
     private let voiceStatus = NSTextField(labelWithString: "")
+    private let recognitionHint = NSTextField(labelWithString: "")
     private let recognitionDownload = ModelDownloadRow()
+    private let recognitionModels: [RecognitionModel]
+    private let optionalRecognitionDownloads: [(model: RecognitionModel, row: ModelDownloadRow)]
     private let correctionDownload = ModelDownloadRow()
     private let isolationDownload = ModelDownloadRow()
     private let correctionModels: [DictationCorrectionModel]
@@ -29,6 +33,7 @@ import SpeechFoundation
     var onRemoveVoice: ((VoiceSampleKind) -> Void)?
     var onClose: (() -> Void)?
     var onRetryModel: ((String) -> Void)?
+    var onCancelRecognitionDownload: ((RecognitionModel) -> Void)?
     var onTriggerCapture: ((Bool) -> Void)?
     var onShowVocabulary: (() -> Void)?
     @objc private func showVocabulary() { onShowVocabulary?() }
@@ -46,7 +51,10 @@ import SpeechFoundation
     @objc private func showInputReadbackCheck() { onShowInputReadbackCheck?() }
     #endif
 
-    init(settings: DictationSettings, hasModelDownloads: Bool = false, supportsOmni: Bool = false) {
+    init(settings: DictationSettings, hasModelDownloads: Bool = false, supportsOmni: Bool = false,
+         recognitionModels: [RecognitionModel] = [.qwen]) {
+        self.recognitionModels = recognitionModels
+        optionalRecognitionDownloads = recognitionModels.filter { $0 != .qwen }.map { ($0, ModelDownloadRow()) }
         correctionModels = supportsOmni ? DictationCorrectionModel.allCases : [.off]
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: hasModelDownloads ? 700 : 650),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -87,22 +95,23 @@ import SpeechFoundation
     }
 
     private func makeRecognitionSection() -> NSView {
-        let hint = NSTextField(labelWithString: "模型与语言设置在下一次录音时生效。")
-        hint.font = .systemFont(ofSize: 12)
-        hint.textColor = .secondaryLabelColor
-        let recognition = NSTextField(labelWithString: RecognitionModel.qwen.title)
+        recognitionHint.font = .systemFont(ofSize: 12)
+        recognitionHint.textColor = .secondaryLabelColor
+        recognition.addItems(withTitles: recognitionModels.map(\.title))
+        let recognitionControl: NSView = recognitionModels.count > 1
+            ? recognition : NSTextField(labelWithString: RecognitionModel.qwen.title)
         correction.addItems(withTitles: correctionModels.map(\.title))
         correction.item(withTitle: DictationCorrectionModel.omni.title)?.toolTip = "约 20 GB。仅在松开听写键后本地复核录音。"
         language.addItems(withTitles: ["自动", "中文", "English"])
-        for (control, label) in [(recognition, "转写模型"), (correction, "纠错模型"), (language, "语言")] {
+        for (control, label) in [(recognitionControl, "转写模型"), (correction, "纠错模型"), (language, "语言")] {
             control.setAccessibilityLabel(label)
         }
-        for control in [correction, language] {
+        for control in [recognition, correction, language] {
             control.target = self
             control.action = #selector(changed)
         }
         let models = NSGridView(views: [
-            [NSTextField(labelWithString: "转写模型"), recognition],
+            [NSTextField(labelWithString: "转写模型"), recognitionControl],
             [NSTextField(labelWithString: "纠错模型"), correction],
             [NSTextField(labelWithString: "语言"), language]
         ])
@@ -114,7 +123,9 @@ import SpeechFoundation
         correction.widthAnchor.constraint(greaterThanOrEqualToConstant: 236).isActive = true
         language.widthAnchor.constraint(greaterThanOrEqualToConstant: 236).isActive = true
 
-        var rows: [NSView] = [hint, models, recognitionDownload, correctionDownload]
+        var rows: [NSView] = [recognitionHint, models, recognitionDownload]
+        rows += optionalRecognitionDownloads.map(\.row)
+        rows.append(correctionDownload)
         #if DEBUG
         if correctionModels.contains(.omni) {
             correctionContext.target = self
@@ -176,8 +187,15 @@ import SpeechFoundation
             content: [voiceIsolation, isolationDownload, prompt, example, rows, voiceStatus], fillWidth: [example])
     }
 
-    func updateModelDownloads(_ setup: ModelPreparation, settings: DictationSettings) {
-        let model = settings.model
+    func updateRecognitionSelection(requested: RecognitionModel, active: RecognitionModel) {
+        recognition.selectItem(withTitle: requested.title)
+        recognitionHint.stringValue = requested == active
+            ? "模型与语言设置在下一次录音时生效。"
+            : "当前使用 \(active.title)，新模型就绪后切换。"
+    }
+
+    func updateModelDownloads(_ setup: ModelPreparation, settings: DictationSettings, requested: RecognitionModel) {
+        let model = RecognitionModel.qwen
         let recognitionStatus = setup.status(for: model.rawValue)
         let activityGroup = LocalModels.qwenVoiceActivityGroup
         if recognitionStatus == .ready,
@@ -185,8 +203,20 @@ import SpeechFoundation
             recognitionDownload.render("Qwen 人声检测", status: activityStatus)
             recognitionDownload.onRetry = { [weak self] in self?.onRetryModel?(activityGroup) }
         } else {
-            recognitionDownload.render(model.title, status: recognitionStatus)
+            let showDefault = settings.model == model || requested == model
+            recognitionDownload.render(model.title, status: showDefault ? recognitionStatus : nil)
             recognitionDownload.onRetry = { [weak self] in self?.onRetryModel?(model.rawValue) }
+        }
+        for (model, row) in optionalRecognitionDownloads {
+            let status = setup.status(for: model.rawValue)
+            let visible: Bool
+            switch status {
+            case .downloading, .failed: visible = true
+            case .missing, .ready: visible = model == requested
+            }
+            row.onCancel = { [weak self] in self?.onCancelRecognitionDownload?(model) }
+            row.onRetry = { [weak self] in self?.onRetryModel?(model.rawValue) }
+            row.render(model.title, status: visible ? status : nil)
         }
         let correctionGroup = settings.omniDownloadGroup
         correctionDownload.render(DictationCorrectionModel.omni.title, status: correctionGroup.flatMap(setup.statusIfAvailable))
@@ -279,6 +309,7 @@ import SpeechFoundation
 
     private func load(_ settings: DictationSettings) {
         trigger = settings.trigger
+        updateRecognitionSelection(requested: settings.model, active: settings.model)
         refreshTriggerControls()
         correction.selectItem(withTitle: correctionModels.contains(settings.correctionModel)
             ? settings.correctionModel.title : DictationCorrectionModel.off.title)
@@ -302,6 +333,9 @@ import SpeechFoundation
         guard language.indexOfSelectedItem >= 0,
               correctionModels.indices.contains(correction.indexOfSelectedItem) else { return }
         var selected = DictationSettings()
+        if recognitionModels.indices.contains(recognition.indexOfSelectedItem) {
+            selected.model = recognitionModels[recognition.indexOfSelectedItem]
+        }
         selected.trigger = trigger
         selected.language = RecognitionLanguage.allCases[language.indexOfSelectedItem]
         selected.correctionModel = correctionModels[correction.indexOfSelectedItem]

@@ -775,6 +775,120 @@ import Testing
         await app.stop()
     }
 
+    enum DownloadChoice: CaseIterable { case keepSelected, switchBack, cancelSelected, cancelInBackground }
+
+    @Test(arguments: DownloadChoice.allCases)
+    func downloadingQwenEightBitKeepsDictationAvailableAndHonorsTheLatestSelection(choice: DownloadChoice) async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let names = ["qwen": "Qwen3-ASR-1.7B-4bit", "qwen8Bit": "Qwen3-ASR-1.7B-8bit", "whisperTurbo": "legacy"]
+        let assets: [String: [[String: Any]]] = Dictionary(uniqueKeysWithValues: names.map { group, name in
+            (group, [["path": "\(name)/model.safetensors", "url": "https://example.com/\(group)",
+                      "sha256": "2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df", "bytes": 2]])
+        })
+        try JSONSerialization.data(withJSONObject: assets).write(to: root.appending(path: "model-downloads.json"))
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let directory = root.appending(path: "models")
+        let models = LocalModels(root: root, downloadDirectory: directory)
+        let downloads = try #require(models.downloads)
+        let fetch: ModelDownloads.Download = { url, _ in
+            let path = root.appending(path: url.lastPathComponent)
+            try Data("ok".utf8).write(to: path)
+            return path
+        }
+        try await downloads.install("qwen", download: fetch)
+        let transfer = AsyncStream<Void>.makeStream()
+        let cancellation = DownloadCancellationProbe()
+        let capture = FlowCapture()
+        let recognizer = PrewarmTestRecognizer()
+        let app = VoxloomCoordinator(root: root, defaults: defaults, recognizer: { _ in recognizer },
+            capture: { capture }, activate: {},
+            permissions: .init(isTrusted: { true }, canPostEvents: { true }, microphoneAuthorization: { .authorized }),
+            downloadDirectory: directory, downloadModel: { url, progress in
+                guard url.lastPathComponent == "qwen8Bit" else { throw CocoaError(.fileNoSuchFile) }
+                progress(1, 2)
+                for await _ in transfer.stream { break }
+                if Task.isCancelled {
+                    await cancellation.record()
+                    throw CancellationError()
+                }
+                return try await fetch(url, progress)
+            })
+        app.connectViews()
+        defer {
+            transfer.continuation.finish()
+            app.overlay.panel.orderOut(nil)
+        }
+        let content = try #require(app.settingsWindow.window?.contentView)
+        let control = try #require(findRecognitionControl(in: content))
+        #expect(control.itemTitles == [RecognitionModel.qwen.title, RecognitionModel.qwen8Bit.title])
+        #expect(control.titleOfSelectedItem == RecognitionModel.qwen.title)
+        let action = try #require(control.action)
+        control.selectItem(withTitle: RecognitionModel.qwen8Bit.title)
+        control.sendAction(action, to: control.target)
+        #expect(DictationSettings(defaults: defaults).model == .qwen8Bit)
+
+        let progressLabel = "\(RecognitionModel.qwen8Bit.title) 下载中 50%"
+        let loadingDeadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while !containsLabel(progressLabel, in: content) && ContinuousClock.now < loadingDeadline { await Task.yield() }
+        #expect(containsLabel(progressLabel, in: content))
+        #expect(!downloads.isInstalled("qwen8Bit"))
+        #expect(app.flow.settings.model == .qwen)
+        app.flow.handle(.start)
+        let recordingDeadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while capture.receive == nil && ContinuousClock.now < recordingDeadline { await Task.yield() }
+        #expect(capture.receive != nil)
+        app.flow.handle(.stop)
+
+        if choice == .switchBack || choice == .cancelInBackground {
+            control.selectItem(withTitle: RecognitionModel.qwen.title)
+            control.sendAction(action, to: control.target)
+            #expect(containsLabel(progressLabel, in: content))
+            #expect(DictationSettings(defaults: defaults).model == .qwen)
+        }
+        if choice == .cancelSelected || choice == .cancelInBackground {
+            let cancel = try #require(findButton(labeled: "取消下载 \(RecognitionModel.qwen8Bit.title)", in: content))
+            #expect(!cancel.isHiddenOrHasHiddenAncestor)
+            #expect(cancel.title.isEmpty)
+            #expect(cancel.image != nil)
+            #expect(cancel.imagePosition == .imageOnly)
+            #expect(cancel.toolTip == "取消下载")
+            cancel.performClick(nil)
+            let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+            while await !cancellation.didCancel && ContinuousClock.now < deadline { await Task.yield() }
+            #expect(await cancellation.didCancel)
+            #expect(app.flow.settings.model == .qwen)
+            #expect(DictationSettings(defaults: defaults).model == .qwen)
+            #expect(control.titleOfSelectedItem == RecognitionModel.qwen.title)
+            app.settingsWindow.vocabulary.stringValue = "Voxloom"
+            app.settingsWindow.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+            #expect(!containsLabel(progressLabel, in: content))
+            #expect(!downloads.isInstalled("qwen8Bit"))
+            await app.stop()
+            return
+        }
+        transfer.continuation.finish()
+        let readyDeadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while !downloads.isInstalled("qwen8Bit") && ContinuousClock.now < readyDeadline { await Task.yield() }
+        #expect(downloads.isInstalled("qwen8Bit"))
+        let expected: RecognitionModel = choice == .keepSelected ? .qwen8Bit : .qwen
+        let readyLabel = "\(expected.title) 已就绪"
+        while app.flow.settings.model != expected && ContinuousClock.now < readyDeadline { await Task.yield() }
+        #expect(app.flow.settings.model == expected)
+        #expect(containsLabel(readyLabel, in: content))
+
+        #expect(control.titleOfSelectedItem == expected.title)
+        control.selectItem(withTitle: RecognitionModel.qwen.title)
+        control.sendAction(action, to: control.target)
+        #expect(DictationSettings(defaults: defaults).model == .qwen)
+        #expect(downloads.isInstalled("qwen"))
+        await app.stop()
+    }
+
     @Test func correctionModelDownloadsOnlyWhenCorrectionIsEnabled() async throws {
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -936,7 +1050,7 @@ import Testing
         let settingsContent = try #require(app.settingsWindow.window?.contentView)
         #expect(findButton(labeled: "启用全局快捷键", in: settingsContent) == nil)
         #expect(findButton(labeled: "允许跨应用插入", in: settingsContent) == nil)
-        #expect(containsLabel("Qwen3-ASR 1.7B", in: settingsContent))
+        #expect(containsLabel(RecognitionModel.qwen.title, in: settingsContent))
         let terms = "飞书文档，Core Audio, Voxloom"
         app.settingsWindow.vocabulary.stringValue = terms
         app.settingsWindow.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
@@ -1341,4 +1455,15 @@ private actor OptionalModelStart {
     private(set) var asrReady: Bool?
     func recordRequiredStart() { requiredStarted = true }
     func record(asrReady: Bool) { self.asrReady = asrReady }
+}
+
+
+@MainActor private func findRecognitionControl(in view: NSView) -> NSPopUpButton? {
+    if let popup = view as? NSPopUpButton, popup.accessibilityLabel() == "转写模型" { return popup }
+    return view.subviews.lazy.compactMap { findRecognitionControl(in: $0) }.first
+}
+
+private actor DownloadCancellationProbe {
+    private(set) var didCancel = false
+    func record() { didCancel = true }
 }

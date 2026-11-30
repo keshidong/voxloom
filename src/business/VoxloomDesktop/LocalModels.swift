@@ -21,13 +21,24 @@ struct LocalModels {
         }
     }
 
+    var recognitionModels: [RecognitionModel] {
+        RecognitionModel.allCases.filter { model in
+            model == .qwen || downloads?.assets[model.rawValue]?.isEmpty == false
+        }
+    }
+
     func canRecognize(_ model: RecognitionModel) -> Bool {
-        downloads?.isInstalled(model.rawValue) ?? true
+        downloads?.isInstalled(model.rawValue) ?? (model == .qwen)
+    }
+
+    func modelForDictation(requested: RecognitionModel, keeping current: RecognitionModel) -> RecognitionModel {
+        if canRecognize(requested) { return requested }
+        return canRecognize(current) ? current : .qwen
     }
 
     func recognizer(for settings: DictationSettings) -> any SpeechRecognizer {
         QwenASRRecognizer(configuration: .init(executable: file("qwen-asr-runtime/qwen-asr"),
-            model: weightFile("Qwen3-ASR-1.7B-4bit", group: settings.model.rawValue),
+            model: weightFile(settings.model.weightsDirectory, group: settings.model.rawValue),
             voiceActivity: .init(executable: file("vad-speech-segments"),
                 model: weightFile("ggml-silero-v5.1.2.bin", group: Self.qwenVoiceActivityGroup),
                 workerExecutable: file("voxloom-vad"))))

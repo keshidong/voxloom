@@ -51,7 +51,7 @@ import SpeechInput
     private var observation: (any Disposable)?
     private var startup: Task<Void, Never>?
     private var enginePreparation: Task<Void, Never>?
-    private var activeRecognizer: (any SpeechRecognizer)?
+    private var activeRecognizer: (model: RecognitionModel, engine: any SpeechRecognizer)?
     private var heldRecording: HeldRecording?
     private var editedTarget: CapturedTarget?
     private var pendingReturnTarget: CaretInsertion.Destination?
@@ -224,6 +224,7 @@ import SpeechInput
         startup = Task { [weak self] in
             await previous?.shutdown()
             guard let self, session === next else { return }
+            if let activeRecognizer, activeRecognizer.model != selected.model { await releaseRecognizer() }
             if !Task.isCancelled {
                 next.start(recognizer: recognizer(for: selected),
                            options: .init(language: selected.language, context: vocabulary))
@@ -236,14 +237,14 @@ import SpeechInput
     }
 
     private func recognizer(for settings: DictationSettings) -> any SpeechRecognizer {
-        if let activeRecognizer { return activeRecognizer }
+        if let activeRecognizer { return activeRecognizer.engine }
         let recognizer = makeRecognizer(settings)
-        activeRecognizer = recognizer
+        activeRecognizer = (settings.model, recognizer)
         return recognizer
     }
 
     private func releaseRecognizer() async {
-        let recognizer = activeRecognizer
+        let recognizer = activeRecognizer?.engine
         activeRecognizer = nil
         let preparation = enginePreparation
         enginePreparation = nil

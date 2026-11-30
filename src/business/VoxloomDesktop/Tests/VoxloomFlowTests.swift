@@ -100,6 +100,30 @@ import Testing
         #expect(await !recognizer.loaded)
     }
 
+    @Test func switchingRecognitionModelUsesTheNewEngineOnTheNextRecording() async throws {
+        let capture = FlowCapture()
+        let normal = ResidentFlowRecognizer()
+        let highPrecision = ResidentFlowRecognizer()
+        var loadedModels: [RecognitionModel] = []
+        let flow = VoxloomFlow(settings: .init(), capture: { capture }, recognizer: { settings in
+            loadedModels.append(settings.model)
+            return settings.model == .qwen ? normal : highPrecision
+        }, insertion: .init(foregroundTarget: { 101 }, canPost: { true },
+                            paste: { _, _ in true }, captureFocus: { _ in { true } }))
+
+        try await recordShortClip(in: flow, capture: capture)
+        var settings = flow.settings
+        settings.model = .qwen8Bit
+        flow.apply(settings)
+        #expect(await normal.loaded)
+        try await recordShortClip(in: flow, capture: capture)
+
+        #expect(loadedModels == [.qwen, .qwen8Bit])
+        #expect(await !normal.loaded)
+        #expect(await highPrecision.loaded)
+        await flow.shutdown()
+    }
+
     @Test func limitsManualVocabularyForQwenRecognition() async throws {
         let capture = FlowCapture()
         let recognizer = ContextSinkRecognizer()
