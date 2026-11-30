@@ -28,6 +28,7 @@ import SpeechFoundation
     private let inputReadbackCheck = InputReadbackCheck()
     #endif
     private let modelPreparation: ModelPreparation?
+    private var requestedRecognitionModel: RecognitionModel
     private let enrollment: VoiceEnrollment
     private let voiceIsolator: VoiceIsolator?
     private let pasteboard: NSPasteboard
@@ -81,8 +82,13 @@ import SpeechFoundation
         self.makeMonitor = makeMonitor ?? { DictationKeyMonitor(input: $0, isTrusted: permissions.isTrusted,
                                                                  filterGlobal: DictationEventTap.install) }
         self.replyToQuit = replyToQuit
-        let selected = DictationSettings(defaults: defaults)
         let models = LocalModels(root: root, downloadDirectory: downloadDirectory)
+        let recognitionModels = models.recognitionModels
+        var selected = DictationSettings(defaults: defaults)
+        if !recognitionModels.contains(selected.model) { selected.model = .qwen }
+        requestedRecognitionModel = selected.model
+        var active = selected
+        active.model = models.modelForDictation(requested: selected.model, keeping: .qwen)
         self.models = models
         let vocabularyFile = Self.applicationSupport.appendingPathComponent(Bundle.main.bundleIdentifier ?? "dev.voxloom.app")
             .appending(path: "Vocabulary/learned.json")
@@ -102,7 +108,7 @@ import SpeechFoundation
         #else
         let onContextSubmitted: (@Sendable (String) async -> Void)? = nil
         #endif
-        flow = VoxloomFlow(settings: selected, capture: capture,
+        flow = VoxloomFlow(settings: active, capture: capture,
             recognizer: recognizer ?? models.recognizer,
             insertion: insertion ?? CaretInsertion(foregroundTarget: SystemPaste.foregroundTarget,
                 canPost: { permissions.canInsert }, paste: systemPaste.paste, captureFocus: SystemTextInput.captureFocus,
@@ -125,11 +131,13 @@ import SpeechFoundation
             recognitionAvailable: { models.canRecognize($0.model) },
             audioReviewer: { models.audioReviewer(for: $0, onApplicationContextSubmitted: onContextSubmitted) },
             vocabularyLearning: learning, vocabularyScheduler: keyScheduler)
-        settingsWindow = SettingsWindow(settings: selected, hasModelDownloads: modelPreparation != nil, supportsOmni: models.supportsOmni)
+        settingsWindow = SettingsWindow(settings: selected, hasModelDownloads: modelPreparation != nil,
+                                        supportsOmni: models.supportsOmni, recognitionModels: recognitionModels)
         #if DEBUG
         settingsWindow.onShowOmniContext = { contextPreview.show() }
         #endif
         super.init()
+        settingsWindow.updateRecognitionSelection(requested: selected.model, active: active.model)
     }
 
     private static var applicationSupport: URL {
@@ -276,9 +284,10 @@ import SpeechFoundation
         settingsWindow.onChange = { [weak self] value in
             guard let self else { return }
             let previous = flow.settings
+            requestedRecognitionModel = value.model
             value.save(to: defaults)
             if previous.trigger != value.trigger { monitor?.setTrigger(value.trigger) }
-            flow.apply(value)
+            applyRecognitionSelection(to: value)
             if previous.omniDownloadGroup != value.omniDownloadGroup, let group = previous.omniDownloadGroup {
                 modelPreparation?.cancel(group)
             }
@@ -297,6 +306,7 @@ import SpeechFoundation
             else if model == LocalModels.qwenVoiceActivityGroup { self?.prepareQwenVoiceActivityDownload(retry: true) }
             else { self?.modelPreparation?.prepare(model, retry: true) }
         }
+        settingsWindow.onCancelRecognitionDownload = { [weak self] model in self?.cancelRecognitionDownload(model) }
         modelPreparation?.onChange = { [weak self] model in self?.modelDownloadChanged(model) }
         settingsWindow.onRecordVoice = { [weak self] kind in
             guard let self else { return }
@@ -348,20 +358,38 @@ import SpeechFoundation
     }
     #endif
 
+    private func applyRecognitionSelection(to settings: DictationSettings) {
+        var active = settings
+        active.model = models.modelForDictation(requested: requestedRecognitionModel, keeping: flow.settings.model)
+        if active != flow.settings { flow.apply(active) }
+        settingsWindow.updateRecognitionSelection(requested: requestedRecognitionModel, active: active.model)
+    }
+
+    private func cancelRecognitionDownload(_ model: RecognitionModel) {
+        let active = flow.settings
+        if model == requestedRecognitionModel, model != active.model {
+            requestedRecognitionModel = active.model
+            active.save(to: defaults)
+            settingsWindow.updateRecognitionSelection(requested: active.model, active: active.model)
+        }
+        modelPreparation?.cancel(model.rawValue)
+    }
+
     private func prepareSelectedModels() {
         guard let modelPreparation else { return }
         let settings = flow.settings
         modelPreparation.prepare(settings.model.rawValue)
+        if requestedRecognitionModel != settings.model { modelPreparation.prepare(requestedRecognitionModel.rawValue) }
         prepareQwenVoiceActivityDownload()
         prepareCorrectionModelDownload()
         if settings.usesVoiceIsolation, voiceIsolator != nil { modelPreparation.prepare("voiceIsolation") }
-        settingsWindow.updateModelDownloads(modelPreparation, settings: settings)
+        settingsWindow.updateModelDownloads(modelPreparation, settings: flow.settings, requested: requestedRecognitionModel)
     }
 
     private func prepareQwenVoiceActivityDownload(retry: Bool = false) {
         let group = LocalModels.qwenVoiceActivityGroup
         guard let modelPreparation,
-              modelPreparation.status(for: RecognitionModel.qwen.rawValue) == .ready,
+              modelPreparation.status(for: flow.settings.model.rawValue) == .ready,
               modelPreparation.statusIfAvailable(for: group) != nil else { return }
         modelPreparation.prepare(group, retry: retry)
     }
@@ -377,20 +405,21 @@ import SpeechFoundation
 
     private func modelDownloadChanged(_ model: String) {
         guard let modelPreparation else { return }
-        let settings = flow.settings
-        settingsWindow.updateModelDownloads(modelPreparation, settings: settings)
-        guard modelPreparation.status(for: model) == .ready else {
-            if model == settings.model.rawValue { renderOverlay() }
-            return
+        if modelPreparation.status(for: model) == .ready {
+            if model == requestedRecognitionModel.rawValue || model == flow.settings.model.rawValue {
+                applyRecognitionSelection(to: flow.settings)
+                if model == flow.settings.model.rawValue {
+                    flow.showNotice("转写模型已就绪")
+                    flow.prepareForFirstRecording()
+                    prepareQwenVoiceActivityDownload()
+                    prepareCorrectionModelDownload()
+                }
+            }
+            if model == "voiceIsolation" { prepareVoiceIsolationIfEnabled() }
+            if model == flow.settings.omniDownloadGroup { configureVocabularyLearning() }
         }
-        if model == settings.model.rawValue {
-            flow.showNotice("转写模型已就绪")
-            flow.prepareForFirstRecording()
-            prepareQwenVoiceActivityDownload()
-            prepareCorrectionModelDownload()
-        }
-        if model == "voiceIsolation" { prepareVoiceIsolationIfEnabled() }
-        if model == settings.omniDownloadGroup { configureVocabularyLearning() }
+        settingsWindow.updateModelDownloads(modelPreparation, settings: flow.settings, requested: requestedRecognitionModel)
+        if model == flow.settings.model.rawValue { renderOverlay() }
     }
 
     private func prepareVoiceIsolationIfEnabled() {

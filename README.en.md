@@ -46,6 +46,7 @@ You can also hold the waveform button on the floating bar. If Voxloom cannot ver
 ## Models and privacy
 
 - **Transcription** uses local Qwen3-ASR 1.7B (4-bit) with Chinese, English, automatic language detection, and vocabulary hints. Upgrading switches existing Whisper selections to Qwen3-ASR. Separate vocabulary hints with English or Chinese commas, as in `Feishu Docs, Core Audio, Voxloom`.
+- Settings also offers Qwen3-ASR 1.7B 8-bit as a 2.47 GB download. Dictation stays available with the ready model. Switching the selection leaves the download running, and the close icon cancels it.
 - **Audio review** is off by default. Builds that offer Qwen3-Omni can enable it in Settings with a roughly 19.9 GB download. It reviews the audio and draft using up to 300 cleaned words from the target window. Omni uses the GPU by default.
 
 In a historical M2 Pro sample, the app and loaded Qwen ASR used about 1.92 GiB of memory. Omni resource usage still needs a separate measurement.

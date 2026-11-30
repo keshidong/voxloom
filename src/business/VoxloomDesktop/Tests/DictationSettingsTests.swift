@@ -67,6 +67,21 @@ struct DictationSettingsTests {
         #expect(DictationSettings(defaults: try #require(UserDefaults(suiteName: identifier))) == settings)
     }
 
+    @Test func higherPrecisionModelSelectionSurvivesSettingsRoundTrip() throws {
+        let identifier = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: identifier))
+        defer { defaults.removePersistentDomain(forName: identifier) }
+        defaults.set(["model": "qwen8Bit", "language": "en", "correctionModel": "omni",
+                      "learnsVocabulary": true], forKey: "dictation.settings")
+        let settings = DictationSettings(defaults: defaults)
+        #expect(settings.model.rawValue == "qwen8Bit")
+        #expect(settings.language == .english)
+        #expect(settings.correctionModel == .omni)
+        #expect(settings.learnsVocabulary)
+        settings.save(to: defaults)
+        #expect(DictationSettings(defaults: defaults) == settings)
+    }
+
     @Test(arguments: ["whisperTiny", "whisperBase", "whisperTurbo"])
     func olderWhisperSelectionsUseQwenAndKeepOtherSettings(savedModel: String) throws {
         let identifier = UUID().uuidString
