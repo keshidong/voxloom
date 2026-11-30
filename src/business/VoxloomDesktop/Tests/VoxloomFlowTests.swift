@@ -306,7 +306,7 @@ import Testing
         try await recordOneSegment()
         flow.edit("手动编辑的前一段", basedOn: "语音草稿")
         try await recordOneSegment()
-        let combined = "手动编辑的前一段\n语音草稿"
+        let combined = "手动编辑的前一段语音草稿"
         #expect(flow.state?.text == combined)
         #expect(posted.isEmpty)
         flow.handle(.start)
@@ -355,7 +355,7 @@ import Testing
         #expect(posted.isEmpty)
 
         try await recordShortClip(in: flow, capture: capture)
-        #expect(flow.state?.text == (hasDraft ? "上一轮草稿\n语音草稿" : "语音草稿"))
+        #expect(flow.state?.text == (hasDraft ? "上一轮草稿语音草稿" : "语音草稿"))
         #expect(posted == (hasDraft ? [] : ["语音草稿"]))
         await flow.shutdown()
     }

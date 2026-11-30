@@ -290,14 +290,14 @@ import Testing
         try await waitUntil { session.state.live.samples.count == 2 }
         session.stop()
         try await waitUntil { session.state.live.phase == .idle }
-        #expect(session.state.text == "这段已经改好。\n去公园。")
+        #expect(session.state.text == "这段已经改好。去公园。")
         scheduler.advanceTo(scheduler.clock.addingTimeInterval(0.81))
         try await waitUntil {
             if case .candidate = session.state.correction { return true }
             return false
         }
         #expect(await corrector.requests.map(\.text) == ["去公园。"])
-        #expect(session.state.text == "这段已经改好。\n去公园。")
+        #expect(session.state.text == "这段已经改好。去公园。")
         await session.shutdown()
     }
 
@@ -340,7 +340,7 @@ import Testing
         capture.sink?(Array(repeating: 1000, count: 16_000))
         try await waitUntil { session.state.live.samples.count == 16_000 }
         scheduler.advanceTo(scheduler.clock.addingTimeInterval(0.5))
-        try await waitUntil { session.state.text == "已有草稿。\n本轮预览。" }
+        try await waitUntil { session.state.text == "已有草稿。本轮预览。" }
         capture.sink?([1000])
         try await waitUntil { session.state.live.samples.count == 16_001 }
         session.stop()
