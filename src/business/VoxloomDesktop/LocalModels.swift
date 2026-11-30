@@ -41,7 +41,8 @@ struct LocalModels {
             model: weightFile(settings.model.weightsDirectory, group: settings.model.rawValue),
             voiceActivity: .init(executable: file("vad-speech-segments"),
                 model: weightFile("ggml-silero-v5.1.2.bin", group: Self.qwenVoiceActivityGroup),
-                workerExecutable: file("voxloom-vad"))))
+                workerExecutable: file("voxloom-vad")),
+            engine: settings.model == .fireRedAED ? .fireRedAED : .qwen))
     }
 
     var supportsOmni: Bool {

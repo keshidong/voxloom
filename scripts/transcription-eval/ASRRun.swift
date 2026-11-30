@@ -4,7 +4,11 @@ import SpeechInput
 
 enum ASRModel: String, CaseIterable, Codable {
     case qwen = "qwen3-asr-1.7b-4bit"
+    case qwen8Bit = "qwen3-asr-1.7b-8bit"
+    case fireRedAED = "fireredasr2-aed-mlx"
     case whisper = "whisper-large-v3-turbo-q5_0"
+
+    static let defaults: [Self] = [.qwen, .whisper]
 
     func recognizer(resources: URL) -> any SpeechRecognizer {
         switch self {
@@ -12,6 +16,17 @@ enum ASRModel: String, CaseIterable, Codable {
             QwenASRRecognizer(configuration: .init(
                 executable: resources.appendingPathComponent("qwen-asr-runtime/qwen-asr"),
                 model: resources.appendingPathComponent("Qwen3-ASR-1.7B-4bit")
+            ))
+        case .qwen8Bit:
+            QwenASRRecognizer(configuration: .init(
+                executable: resources.appendingPathComponent("qwen-asr-runtime/qwen-asr"),
+                model: resources.appendingPathComponent("Qwen3-ASR-1.7B-8bit")
+            ))
+        case .fireRedAED:
+            QwenASRRecognizer(configuration: .init(
+                executable: resources.appendingPathComponent("qwen-asr-runtime/qwen-asr"),
+                model: resources.appendingPathComponent("FireRedASR2-AED-mlx"),
+                engine: .fireRedAED
             ))
         case .whisper:
             WhisperRecognizer(configuration: .init(
@@ -95,11 +110,11 @@ struct ASRRun {
 
     let resources: URL
 
-    func evaluate(manifestAt path: URL, output: URL) async throws -> Int {
+    func evaluate(manifestAt path: URL, output: URL, models: [ASRModel]) async throws -> Int {
         let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: path)).validated()
         let directory = path.deletingLastPathComponent()
         var report = Report(formatVersion: 1, manifest: path.path, recognitionLanguage: "auto",
-                            expectedClips: manifest.clips.count, models: ASRModel.allCases)
+                            expectedClips: manifest.clips.count, models: models)
         try saveReport(report, at: output)
         for model in report.models {
             let recognizer = model.recognizer(resources: resources)

@@ -62,6 +62,8 @@ resources=Voxloom.app/Contents/Resources
 "$evaluation/transcription-eval" correction "$evaluation/asr.json" "$resources" "$evaluation/correction.json"
 ```
 
+可在 `asr` 的输出路径后列出参与对照的模型，例如 `qwen3-asr-1.7b-4bit qwen3-asr-1.7b-8bit fireredasr2-aed-mlx`。评测资源目录需要包含这三种模型的权重目录与 `qwen-asr-runtime`。这样可在同一批录音上计算错误率，并记录每段推理耗时。
+
 清单的 `clips` 数组逐条提供 `id`、16 kHz 单声道 PCM16 WAV 的 `audio` 路径、`reference` 和 `group`（`zh`、`en`、`mixed`）。两个 ASR 都使用自动语言识别。普通话用 CER，按字符计。英语用 WER，按单词计。中英混说用 MER，把汉字和英文单词作为同一序列里的单位。每组错误率用总编辑次数除以总参考单位数。评分统一大小写、全半角和汉字繁简，通常忽略标点，保留词内撇号和数字内的小数点。数字按原写法计分。纠错报告同时记录每段的改善、持平或变差。ASR 报告保存原始转写，供后续纠错对照。
 
 初步 ASR 对照使用 FLEURS（CC BY 4.0）测试集的 36 段普通话（`cmn_hans_cn`）和 16 段英语（`en_us`），以及 ASCEND（CC BY-SA 4.0）测试集的 16 段自然中英混说。混说组覆盖两位说话者。每次推理的耗时包含模型调用和处理，实际听写的录音、界面和粘贴另行计时。[FLEURS](https://huggingface.co/datasets/google/fleurs) · [ASCEND](https://huggingface.co/datasets/CAiRE/ASCEND)

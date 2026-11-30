@@ -2,13 +2,15 @@ import Foundation
 import SpeechFoundation
 
 enum RecognitionModel: String, CaseIterable {
-    case qwen, qwen8Bit
+    case qwen, qwen8Bit, fireRedAED
 
-    var promptByteLimit: Int { 512 }
+    var supportsLanguageSelection: Bool { self != .fireRedAED }
+    var promptByteLimit: Int { self == .fireRedAED ? 0 : 512 }
     var title: String {
         switch self {
         case .qwen: "Qwen3-ASR 1.7B 4-bit"
         case .qwen8Bit: "Qwen3-ASR 1.7B 8-bit"
+        case .fireRedAED: "FireRedASR2-AED（实验）"
         }
     }
 
@@ -16,6 +18,7 @@ enum RecognitionModel: String, CaseIterable {
         switch self {
         case .qwen: "Qwen3-ASR-1.7B-4bit"
         case .qwen8Bit: "Qwen3-ASR-1.7B-8bit"
+        case .fireRedAED: "FireRedASR2-AED-mlx"
         }
     }
 }

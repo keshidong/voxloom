@@ -33,6 +33,34 @@ private final class ASRBoundary: JSONWorkerRunning, @unchecked Sendable {
 }
 
 struct QwenASRRecognizerTests {
+    @Test func fireRedLaunchesTheAEDWorkerAndRequiresItsSidecarFiles() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = root.appendingPathComponent("asr-worker")
+        try """
+        #!/bin/sh
+        test "$1" = --model && test "$3" = --engine && test "$4" = fireredasr2 || exit 1
+        printf '%s\\n' '{"ready":true}'
+        while IFS= read -r request; do
+            printf '%s\\n' '{"text":"今天开会 review the release","language":null}'
+        done
+        """.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        for name in ["model.safetensors", "config.json", "dict.txt", "cmvn.json"] {
+            try Data().write(to: root.appendingPathComponent(name))
+        }
+        let provider = QwenASRRecognizer(configuration: .init(executable: executable, model: root, engine: .fireRedAED))
+        let audio = try AudioClip(samples: audibleTestSamples)
+        await #expect(throws: RecognitionError.modelUnavailable) {
+            try await provider.transcribe(audio, options: .init())
+        }
+        try Data().write(to: root.appendingPathComponent("train_bpe1000.model"))
+        let result = try await provider.transcribe(audio, options: .init())
+        #expect(result == Transcript(text: "今天开会 review the release"))
+        await provider.shutdown()
+    }
+
     @Test(arguments: [
         ["零一 A 二零二零。", "01a2020"],
         ["0 1 A B 2 0 2 2 0.", "01ab20220"],

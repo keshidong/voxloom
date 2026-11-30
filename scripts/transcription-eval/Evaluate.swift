@@ -7,8 +7,9 @@ enum TranscriptionEvaluation {
     static func main() async {
         let arguments = CommandLine.arguments
         let modes = ["asr", "correction", "correction-dataset", "context-asr", "context-review"]
-        guard arguments.count == 5, modes.contains(arguments[1]) else {
-            FileHandle.standardError.write(Data("Usage: transcription-eval \(modes.joined(separator: "|")) INPUT RESOURCES OUTPUT.json\n".utf8))
+        guard arguments.count >= 5, modes.contains(arguments[1]),
+              arguments.count == 5 || arguments[1] == "asr" else {
+            FileHandle.standardError.write(Data("Usage: transcription-eval \(modes.joined(separator: "|")) INPUT RESOURCES OUTPUT.json [ASR_MODEL ...]\n".utf8))
             exit(2)
         }
         let input = URL(fileURLWithPath: arguments[2])
@@ -21,7 +22,12 @@ enum TranscriptionEvaluation {
             let failures: Int
             switch arguments[1] {
             case "asr":
-                failures = try await ASRRun(resources: resources).evaluate(manifestAt: input, output: output)
+                let requested = arguments.dropFirst(5)
+                let models = requested.isEmpty ? ASRModel.defaults : requested.compactMap(ASRModel.init(rawValue:))
+                if !requested.isEmpty, models.count != requested.count || Set(models).count != models.count {
+                    throw EvaluationError.invalidModels
+                }
+                failures = try await ASRRun(resources: resources).evaluate(manifestAt: input, output: output, models: models)
             case "correction-dataset":
                 failures = try await CorrectionRun(resources: resources).evaluate(datasetAt: input, output: output)
             case "context-asr", "context-review":
@@ -39,6 +45,7 @@ enum TranscriptionEvaluation {
 }
 
 enum EvaluationError: Error {
+    case invalidModels
     case invalidManifest
     case incompleteASRInput
     case contextWarmupFailed(String)

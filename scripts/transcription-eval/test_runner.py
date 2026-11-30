@@ -59,8 +59,8 @@ printf '%s\\n' '{"model":{"multilingual":true},"params":{"translate":false},"res
         path.write_text("#!/bin/sh\nset -eu\n" + body, encoding="utf-8")
         path.chmod(0o700)
 
-    def evaluate(self, stage, source, destination):
-        return subprocess.run([str(RUNNER), stage, str(source), str(self.directory), str(destination)],
+    def evaluate(self, stage, source, destination, *models):
+        return subprocess.run([str(RUNNER), stage, str(source), str(self.directory), str(destination), *models],
                               check=False, capture_output=True, text=True, timeout=20,
                               env=dict(os.environ, VOXLOOM_EVAL_MODELS=str(self.directory)))
 
@@ -135,6 +135,25 @@ done
         self.assertEqual({row["model"]: row["score"]["edits"] for row in report["observations"]},
                          {"qwen3-asr-1.7b-4bit": 1, "whisper-large-v3-turbo-q5_0": 0})
         self.assertNotIn("hello", run.stdout + run.stderr)
+
+    def test_asr_can_evaluate_just_the_optional_firered_model(self):
+        weights = self.directory / "FireRedASR2-AED-mlx"
+        weights.mkdir()
+        for name in ("model.safetensors", "config.json", "cmvn.json", "dict.txt", "train_bpe1000.model"):
+            (weights / name).touch()
+        self.write_executable("qwen-asr-runtime/qwen-asr", """\
+test "$4" = fireredasr2
+printf '%s\\n' '{"ready":true}'
+while IFS= read -r request; do
+  printf '%s\\n' '{"text":"hello world","language":null}'
+done
+""")
+        run = self.evaluate("asr", self.manifest, self.asr_report, "fireredasr2-aed-mlx")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        report = json.loads(self.asr_report.read_text())
+        row, = report["observations"]
+        self.assertEqual(report["models"], ["fireredasr2-aed-mlx"])
+        self.assertEqual(row["score"]["edits"], 0)
 
     def test_correction_uses_frozen_qwen_text_and_scores_the_change(self):
         asr = self.evaluate("asr", self.manifest, self.asr_report)

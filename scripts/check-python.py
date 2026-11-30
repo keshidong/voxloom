@@ -20,8 +20,8 @@ def main():
         raise SystemExit((REPORT / "python-tests.log").read_text())
     log = (REPORT / "python-tests.log").read_text()
     ran = re.search(r"Ran (\d+) tests", log)
-    if not ran or int(ran[1]) != 2 or "\nOK\n" not in log:
-        raise SystemExit("Expected two successful Python protocol tests")
+    if not ran or int(ran[1]) < 4 or "\nOK\n" not in log:
+        raise SystemExit("Expected at least four successful Python protocol tests")
     cover = next(covers.glob("*qwen_asr_worker.cover"))
     rows = cover.read_text().splitlines()
     covered = sum(bool(re.match(r"\s*\d+: ", row)) for row in rows)

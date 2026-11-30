@@ -2,16 +2,30 @@ import Foundation
 import SpeechFoundation
 
 public struct QwenASRConfiguration: Sendable {
+    public enum Engine: String, Sendable {
+        case qwen
+        case fireRedAED = "fireredasr2"
+
+        fileprivate var requiredFiles: [String] {
+            switch self {
+            case .qwen: ["model.safetensors"]
+            case .fireRedAED: ["model.safetensors", "config.json", "cmvn.json", "dict.txt", "train_bpe1000.model"]
+            }
+        }
+    }
+
     public let executable: URL
     public let model: URL
     public let timeout: Duration
     public let voiceActivity: QwenVoiceActivityConfiguration?
+    let engine: Engine
     public init(executable: URL, model: URL, timeout: Duration = .seconds(90),
-                voiceActivity: QwenVoiceActivityConfiguration? = nil) {
+                voiceActivity: QwenVoiceActivityConfiguration? = nil, engine: Engine = .qwen) {
         self.executable = executable
         self.model = model
         self.timeout = timeout
         self.voiceActivity = voiceActivity
+        self.engine = engine
     }
 }
 
@@ -28,7 +42,9 @@ public actor QwenASRRecognizer: SpeechRecognizer {
     public init(configuration: QwenASRConfiguration) {
         self.configuration = configuration
         voiceActivity = configuration.voiceActivity.map(QwenVoiceActivity.init(configuration:))
-        factory = { JSONLineWorker(executable: configuration.executable, arguments: ["--model", configuration.model.path]) }
+        let model = ["--model", configuration.model.path]
+        let engine = configuration.engine == .qwen ? [] : ["--engine", configuration.engine.rawValue]
+        factory = { JSONLineWorker(executable: configuration.executable, arguments: model + engine) }
         temporaryDirectory = FileManager.default.temporaryDirectory
     }
     init(configuration: QwenASRConfiguration, temporaryDirectory: URL, factory: @escaping @Sendable () -> any JSONWorkerRunning) {
@@ -192,8 +208,9 @@ public actor QwenASRRecognizer: SpeechRecognizer {
         else { throw RecognitionError.invalidConfiguration }
         guard FileManager.default.isExecutableFile(atPath: configuration.executable.path)
         else { throw RecognitionError.engineUnavailable }
-        guard FileManager.default.isReadableFile(atPath: configuration.model.appendingPathComponent("model.safetensors").path)
-        else { throw RecognitionError.modelUnavailable }
+        guard configuration.engine.requiredFiles.allSatisfy({
+            FileManager.default.isReadableFile(atPath: configuration.model.appendingPathComponent($0).path)
+        }) else { throw RecognitionError.modelUnavailable }
     }
     private struct Request: Encodable { let audio: String; let language: String; let context: String }
 }

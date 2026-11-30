@@ -26,7 +26,7 @@ class Model:
 
 
 class WorkerTests(unittest.TestCase):
-    def run_worker(self, requests, load_error=False):
+    def run_worker(self, requests, load_error=False, engine=None, samples=16000):
         model, output = Model(), io.StringIO()
         def load_model(path):
             self.assertEqual(path, "/local/model")
@@ -37,8 +37,14 @@ class WorkerTests(unittest.TestCase):
                    "mlx_audio": types.ModuleType("mlx_audio"), "mlx_audio.stt": types.ModuleType("mlx_audio.stt"),
                    "mlx_audio.stt.utils": types.ModuleType("mlx_audio.stt.utils")}
         modules["mlx.core"].clear_cache = lambda: None
+        modules["mlx.core"].pad = lambda audio, padding: types.SimpleNamespace(path=audio.path,
+                                                                              shape=(audio.shape[0] + sum(padding),))
         modules["mlx_audio.stt.utils"].load_model = load_model
-        with patch.dict(sys.modules, modules), patch.object(sys, "argv", ["worker", "--model", "/local/model"]), \
+        modules["mlx_audio.stt.utils"].load_audio = lambda path: types.SimpleNamespace(path=path, shape=(samples,))
+        arguments = ["worker", "--model", "/local/model"]
+        if engine is not None:
+            arguments.extend(["--engine", engine])
+        with patch.dict(sys.modules, modules), patch.object(sys, "argv", arguments), \
              patch.object(sys, "stdin", io.StringIO("\n".join(requests))), patch.object(sys, "__stdout__", output):
             status = worker.main()
         return status, [json.loads(line) for line in output.getvalue().splitlines()], model.calls
@@ -65,6 +71,21 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertEqual(results, [{"ready": False}])
         self.assertEqual(calls, [])
+
+    def test_firered_accepts_mixed_audio_with_its_own_decode_options(self):
+        request = json.dumps({"audio": "mixed.wav", "language": "zh", "context": "Voxloom"})
+        status, results, calls = self.run_worker([request], engine="fireredasr2")
+
+        self.assertEqual(status, 0)
+        self.assertEqual(results, [{"ready": True}, {"text": "本地转写", "language": None}])
+        self.assertEqual(calls[0][0].path, "mixed.wav")
+        self.assertEqual(calls[0][1], {"beam_size": 3})
+
+    def test_firered_pads_very_short_audio_for_the_encoder(self):
+        _, replies, calls = self.run_worker([json.dumps({"audio": "brief.wav", "language": "auto"})],
+                                           engine="fireredasr2", samples=960)
+        self.assertEqual(replies[-1]["text"], "本地转写")
+        self.assertEqual(calls[0][0].shape, (1600,))
 
 
 if __name__ == "__main__":
