@@ -202,7 +202,7 @@ import SpeechInput
         vocabularySampling?.endTracking()
         if existingText.isEmpty { vocabularySampling?.resetDraft() }
         let vocabulary = vocabularyLearning?.recognitionContext(manual: selected.vocabulary,
-            byteLimit: selected.model.promptByteLimit) ?? selected.vocabulary
+            byteLimit: RecognitionModel.qwen.promptByteLimit) ?? selected.vocabulary
         let reviewer = selected.correctionModel == .off ? nil : audioReviewer(selected)
         let target = insertion.recordingTarget(includeApplication: reviewer != nil)
         let live = LiveSpeechSession(capture: audio, ownsRecognizer: false,
@@ -226,8 +226,9 @@ import SpeechInput
             guard let self, session === next else { return }
             if let activeRecognizer, activeRecognizer.model != selected.model { await releaseRecognizer() }
             if !Task.isCancelled {
+                let language = selected.model.supportsLanguageSelection ? selected.language : .automatic
                 next.start(recognizer: recognizer(for: selected),
-                           options: .init(language: selected.language, context: vocabulary))
+                           options: .init(language: language, context: vocabulary))
             }
             startup = nil
             updateVocabularyActivity()

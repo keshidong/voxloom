@@ -124,6 +124,31 @@ import Testing
         await flow.shutdown()
     }
 
+    @Test func fireRedUsesAutomaticLanguageAndLeavesVocabularyAvailableToOmni() async throws {
+        let capture = FlowCapture()
+        let recognizer = ContextSinkRecognizer()
+        let reviewer = FlowAudioReviewer()
+        let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let learning = DictationVocabularyLearning(memory: DictationVocabularyMemory(file: file))
+        learning.configure(enabled: true, extract: nil)
+        var settings = DictationSettings()
+        settings.model = .fireRedAED
+        settings.language = .english
+        settings.vocabulary = "Core Audio"
+        settings.learnsVocabulary = true
+        settings.correctionModel = .omni
+        let flow = VoxloomFlow(settings: settings, capture: { capture }, recognizer: { _ in recognizer },
+            insertion: .init(foregroundTarget: { 101 }, canPost: { false }, paste: { _, _ in false }),
+            audioReviewer: { _ in reviewer }, vocabularyLearning: learning)
+
+        try await recordShortClip(in: flow, capture: capture)
+        #expect(await recognizer.languages == [.automatic])
+        #expect(await recognizer.contexts == [""])
+        #expect(await reviewer.vocabularies == ["Core Audio"])
+        await flow.shutdown()
+    }
+
     @Test func limitsManualVocabularyForQwenRecognition() async throws {
         let capture = FlowCapture()
         let recognizer = ContextSinkRecognizer()
@@ -433,9 +458,11 @@ private actor ResidentFlowRecognizer: SpeechRecognizer {
 
 private actor ContextSinkRecognizer: SpeechRecognizer {
     private(set) var contexts: [String] = []
+    private(set) var languages: [RecognitionLanguage] = []
 
     func transcribe(_ audio: AudioClip, options: RecognitionOptions) async throws -> Transcript {
         contexts.append(options.context)
+        languages.append(options.language)
         return .init(text: "语音草稿")
     }
 }
@@ -453,6 +480,7 @@ private actor FlowAudioReviewer: AudioReviewing {
     var applications: [DictationApplication?] = []
     var contexts: [String] = []
     var preparedContexts: [String] = []
+    var vocabularies: [String] = []
 
     func prepare(application: DictationApplication?, context: String) async {
         preparedContexts.append(context)
@@ -461,6 +489,7 @@ private actor FlowAudioReviewer: AudioReviewing {
     func review(_ request: AudioReviewRequest) async throws -> String {
         applications.append(request.application)
         contexts.append(request.applicationContext)
+        vocabularies.append(request.vocabulary)
         return "已复核的草稿"
     }
 }

@@ -14,6 +14,7 @@ import SpeechFoundation
     private let resetTrigger = NSButton(title: "恢复 Fn", target: nil, action: nil)
     private let triggerLabel = NSTextField(labelWithString: "")
     private var trigger: DictationTrigger = .fn
+    private var preferredLanguage: RecognitionLanguage = .chinese
     private var triggerCapture = DictationTrigger.Capture()
     private var triggerMonitor: Any?
     private let permissionStatus = NSTextField(wrappingLabelWithString: "")
@@ -189,6 +190,9 @@ import SpeechFoundation
 
     func updateRecognitionSelection(requested: RecognitionModel, active: RecognitionModel) {
         recognition.selectItem(withTitle: requested.title)
+        language.isEnabled = requested.supportsLanguageSelection
+        let languageSelection: RecognitionLanguage = language.isEnabled ? preferredLanguage : .automatic
+        language.selectItem(at: RecognitionLanguage.allCases.firstIndex(of: languageSelection) ?? 0)
         recognitionHint.stringValue = requested == active
             ? "模型与语言设置在下一次录音时生效。"
             : "当前使用 \(active.title)，新模型就绪后切换。"
@@ -200,7 +204,7 @@ import SpeechFoundation
         let activityGroup = LocalModels.qwenVoiceActivityGroup
         if recognitionStatus == .ready,
            let activityStatus = setup.statusIfAvailable(for: activityGroup), activityStatus != .ready {
-            recognitionDownload.render("Qwen 人声检测", status: activityStatus)
+            recognitionDownload.render("人声检测", status: activityStatus)
             recognitionDownload.onRetry = { [weak self] in self?.onRetryModel?(activityGroup) }
         } else {
             let showDefault = settings.model == model || requested == model
@@ -309,11 +313,11 @@ import SpeechFoundation
 
     private func load(_ settings: DictationSettings) {
         trigger = settings.trigger
+        preferredLanguage = settings.language
         updateRecognitionSelection(requested: settings.model, active: settings.model)
         refreshTriggerControls()
         correction.selectItem(withTitle: correctionModels.contains(settings.correctionModel)
             ? settings.correctionModel.title : DictationCorrectionModel.off.title)
-        language.selectItem(at: RecognitionLanguage.allCases.firstIndex(of: settings.language) ?? 0)
         vocabulary.stringValue = settings.vocabulary
         automaticVocabulary.state = settings.learnsVocabulary ? .on : .off
         automaticVocabulary.isEnabled = correctionModels.contains(.omni) || settings.learnsVocabulary
@@ -337,7 +341,10 @@ import SpeechFoundation
             selected.model = recognitionModels[recognition.indexOfSelectedItem]
         }
         selected.trigger = trigger
-        selected.language = RecognitionLanguage.allCases[language.indexOfSelectedItem]
+        if language.isEnabled {
+            preferredLanguage = RecognitionLanguage.allCases[language.indexOfSelectedItem]
+        }
+        selected.language = preferredLanguage
         selected.correctionModel = correctionModels[correction.indexOfSelectedItem]
         selected.vocabulary = String(vocabulary.stringValue.prefix(240))
         selected.learnsVocabulary = automaticVocabulary.state == .on

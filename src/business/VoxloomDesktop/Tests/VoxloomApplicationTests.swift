@@ -775,6 +775,33 @@ import Testing
         await app.stop()
     }
 
+    @Test func changingTheExperimentalModelRestoresTheQwenLanguage() throws {
+        _ = NSApplication.shared
+        var settings = DictationSettings()
+        settings.language = .english
+        let window = SettingsWindow(settings: settings, recognitionModels: [.qwen, .qwen8Bit, .fireRedAED])
+        let content = try #require(window.window?.contentView)
+        let recognition = try #require(findRecognitionControl(in: content))
+        let action = try #require(recognition.action)
+        var reported: [DictationSettings] = []
+        window.onChange = { [weak window] value in
+            reported.append(value)
+            window?.updateRecognitionSelection(requested: value.model, active: value.model)
+        }
+
+        recognition.selectItem(withTitle: RecognitionModel.fireRedAED.title)
+        recognition.sendAction(action, to: recognition.target)
+        #expect(!window.language.isEnabled)
+        #expect(window.language.titleOfSelectedItem == "自动")
+
+        recognition.selectItem(withTitle: RecognitionModel.qwen8Bit.title)
+        recognition.sendAction(action, to: recognition.target)
+        #expect(window.language.isEnabled)
+        #expect(window.language.titleOfSelectedItem == "English")
+        #expect(reported.map(\.model) == [.fireRedAED, .qwen8Bit])
+        #expect(reported.map(\.language) == [.english, .english])
+    }
+
     enum DownloadChoice: CaseIterable { case keepSelected, switchBack, cancelSelected, cancelInBackground }
 
     @Test(arguments: DownloadChoice.allCases)
