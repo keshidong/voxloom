@@ -29,7 +29,7 @@ struct DraftTextBuffer: Sendable, Equatable {
 
     func captureCurrentSection() -> (String, Anchors) {
         var start = sectionStart
-        if hasPreviousSection, start < entries.count, entries[start].character.isNewline { start += 1 }
+        if hasPreviousSection, start < entries.count, entries[start].character.isWhitespace { start += 1 }
         let tail = entries[start...]
         let preceding = start > 0 ? entries[start - 1].id : nil
         return (String(tail.map(\.character)), Anchors(document: document, identifiers: tail.map(\.id), preceding: preceding))

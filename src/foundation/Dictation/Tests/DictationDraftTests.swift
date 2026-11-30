@@ -54,16 +54,28 @@ struct DictationDraftTests {
         var draft = DictationDraft(existingText: "第一段已经校对。")
         #expect(draft.text == "第一段已经校对。")
         draft.recognize("下午去公圆。")
-        #expect(draft.text == "第一段已经校对。\n下午去公圆。")
-        draft.edit("第一段手动改过。\n下午去公圆。", basedOn: draft.text)
+        #expect(draft.text == "第一段已经校对。下午去公圆。")
+        draft.edit("第一段手动改过。下午去公圆。", basedOn: draft.text)
         let original = "下午去公圆，顺便买书。"
         draft.recognize(original)
         draft.correct(.init(text: "下午去公园，顺便买书。", original: original))
-        #expect(draft.text == "第一段手动改过。\n下午去公园，顺便买书。")
+        #expect(draft.text == "第一段手动改过。下午去公园，顺便买书。")
 
         var endingWithNewline = DictationDraft(existingText: "已换行的草稿\n")
         endingWithNewline.recognize("第二段。")
         #expect(endingWithNewline.text == "已换行的草稿\n第二段。")
+    }
+
+    @Test(arguments: ["An earlier draft", "An earlier draft.", "An earlier draft ", "An earlier draft\n"])
+    func englishContinuationKeepsWordsSeparatedWithoutChangingExistingWhitespace(previous: String) {
+        var draft = DictationDraft(existingText: previous)
+        let prefix = previous.last?.isWhitespace == true ? previous : previous + " "
+        draft.recognize("for exampel")
+        #expect(draft.text == prefix + "for exampel")
+        let snapshot = draft.correctionSnapshot
+        #expect(snapshot.text == "for exampel")
+        draft.correct(.init(text: "for example", original: snapshot.text), basedOn: snapshot)
+        #expect(draft.text == prefix + "for example")
     }
 
     @Test func laterRecognitionKeepsKeyboardEditsAndAddsNewSpeech() {

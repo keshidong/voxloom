@@ -64,10 +64,11 @@ public struct DictationDraft: Sendable, Equatable {
     }
 
     private func joinedSpeech(_ speech: String) -> String {
-        guard !existingText.isEmpty else { return speech }
-        guard !speech.isEmpty else { return existingText }
-        let separator = existingText.last?.isNewline == true || speech.first?.isNewline == true ? "" : "\n"
-        return existingText + separator + speech
+        guard let before = existingText.last, let after = speech.first,
+              before.isASCII, after.isASCII, after.isLetter || after.isNumber,
+              before.isLetter || before.isNumber || (after.isLetter && ".,!?;:".contains(before))
+        else { return existingText + speech }
+        return existingText + " " + speech
     }
 }
 
